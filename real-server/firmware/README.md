@@ -32,7 +32,20 @@ MAX30205 (온도, I2C 0x48)      MAX30102 (PPG, I2C 0x57)      AD8232 (ECG, 아�
 
 **작성 방식**: 각 센서마다 TDD로 서버 파서·신호처리(`serial_bridge.py`, `signal_processing.py`)를 먼저 확장하고(RED→GREEN) 펌웨어를 작성했다. PPG/ECG는 raw 샘플만 전송하고 HR/SpO2/R-peak는 서버에서 계산 → 합성 신호로 단위테스트 검증 완료 (HR 72bpm, SpO2 98.8% 등).
 
-> ⚠️ 펌웨어(.ino)는 **실제 하드웨어에 flash하기 전까지 검증되지 않았다**. 레지스터/라이브러리 사용은 데이터시트 기준으로 작성했으나, Mac에서 ESP32에 올려 Serial Monitor로 raw 출력을 먼저 확인할 것.
+> ⚠️ 펌웨어(.ino)는 **실제 하드웨어에 flash하기 전까지 완전히 검증되지 않았다**. Mac에서 ESP32에 올려 Serial Monitor로 raw 출력을 먼저 확인할 것.
+
+### 코드 리뷰 (적대적, 6명 독립 리뷰어)
+
+flash 불가 환경이라 다각도 코드 리뷰로 검증 → 발견된 high-confidence 버그 수정 완료:
+
+| 스케치 | 버그 | 수정 |
+|---|---|---|
+| `03_ppg` | `getIR/getRed`(head) + `nextSample`(tail) 혼용 → 샘플 반복/IR·Red 정렬 깨짐 | `getFIFOIR/getFIFORed` 사용 |
+| `03_ppg` | `sampleAverage=4` → 실효 25Hz (서버는 100Hz 가정) | `sampleAverage=1` → 100Hz |
+| `03_ppg` | `while(!available())` 무한 락업 (센서 정지 시 heartbeat도 끊김) | 500ms 타임아웃 + heartbeat fallback |
+| `04_ecg` | 페이싱 `next` 매 loop 리셋 → 시리얼 전송시간 미흡수 → 실효 ~218Hz | `static`으로 deadline 유지 |
+
+온도(MAX30205 I2C), ECG ADC API(GPIO34/attenuation), 4종 JSON 프로토콜 일관성은 **결함 없음** 확인.
 
 ## 시리얼 프로토콜 (펌웨어 → 서버, 줄 단위 JSON @ 115200)
 

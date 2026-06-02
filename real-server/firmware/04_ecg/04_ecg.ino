@@ -38,7 +38,12 @@ void setup() {
 void loop() {
   int buf[BATCH];
   bool leadsOff = false;
-  unsigned long next = micros();
+  // Persist the sampling deadline across batches so the ~14 ms serial transmit
+  // and loop overhead are absorbed by the schedule (otherwise the effective
+  // rate drifts below 240 Hz and the server's HR reads off by ~10%).
+  static unsigned long next = 0;
+  static bool paced = false;
+  if (!paced) { next = micros(); paced = true; }
 
   for (int i = 0; i < BATCH; i++) {
     // Pace samples to ~240 Hz without drifting.
