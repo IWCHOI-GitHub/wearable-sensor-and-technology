@@ -1,0 +1,191 @@
+"""
+Wearable Watch REAL server — streams live ESP32 data to browser clients.
+
+Reuses the demo dashboard frontend and WebSocket protocol; the only difference
+from demo-server is the data source: a real ESP32 over USB serial.
+
+Data sources (env var SOURCE):
+  serial      (default)  read the ESP32 over USB serial (autodetect port)
+  serial_sim             synthetic heartbeat stream — no hardware, tests wiring
+
+Other env vars: PORT (8000), SERIAL_PORT (override autodetect), BAUD (115200).
+"""
+import asyncio
+import io
+import json
+import os
+import socket
+import sys
+import threading
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import List
+
+import qrcode
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.staticfiles import StaticFiles
+
+import serial_bridge as sb
+
+# UTF-8 stdout so the QR (unicode half-blocks) prints on Windows cp949 terminals.
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
+STATIC_DIR = Path(__file__).parent / "static"
+PORT = int(os.environ.get("PORT", "8000"))
+SOURCE = os.environ.get("SOURCE", "serial").lower()      # serial | serial_sim
+SERIAL_PORT = os.environ.get("SERIAL_PORT")              # override autodetect
+BAUD = int(os.environ.get("BAUD", "115200"))
+HEARTBEAT_TIMEOUT_S = 3.0
+
+
+# ---------- WebSocket hub (same as demo-server) ----------
+
+class Hub:
+    def __init__(self) -> None:
+        self.clients: List[WebSocket] = []
+        self.lock = asyncio.Lock()
+
+    async def add(self, ws: WebSocket) -> None:
+        async with self.lock:
+            self.clients.append(ws)
+
+    async def remove(self, ws: WebSocket) -> None:
+        async with self.lock:
+            if ws in self.clients:
+                self.clients.remove(ws)
+
+    async def broadcast(self, msg: dict) -> None:
+        data = json.dumps(msg)
+        async with self.lock:
+            dead: List[WebSocket] = []
+            for c in self.clients:
+                try:
+                    await c.send_text(data)
+                except Exception:
+                    dead.append(c)
+            for d in dead:
+                self.clients.remove(d)
+
+
+hub = Hub()
+_state = {"last_frame": 0.0, "connected": False}
+
+
+# ---------- data source ----------
+
+def _line_source():
+    """Return an iterable of raw ESP32 serial lines for the configured SOURCE."""
+    if SOURCE == "serial_sim":
+        print(" Source: serial_sim (synthetic heartbeats, no hardware)")
+        return sb.simulated_heartbeat_lines(period_s=1.0)
+    port = SERIAL_PORT or sb.find_esp32_port()
+    if not port:
+        raise RuntimeError(
+            "No ESP32 serial port found. Plug in the board, set SERIAL_PORT=..., "
+            "or run with SOURCE=serial_sim to test without hardware."
+        )
+    print(f" Source: serial {port} @ {BAUD} baud")
+    return sb.read_lines_from_serial(port, BAUD)
+
+
+def _reader_thread(loop: asyncio.AbstractEventLoop) -> None:
+    """Blocking read loop (serial is synchronous) → schedule broadcasts on the loop."""
+    try:
+        lines = _line_source()
+        for frame in sb.frames_from_lines(lines):
+            _state["last_frame"] = time.time()
+            _state["connected"] = True
+            asyncio.run_coroutine_threadsafe(hub.broadcast(frame), loop)
+    except Exception as e:  # pragma: no cover - hardware/runtime errors
+        print(f"[serial] reader stopped: {e}")
+
+
+async def _watchdog() -> None:
+    """Flip the dashboard to 'disconnected' when heartbeats stop arriving."""
+    while True:
+        await asyncio.sleep(1.0)
+        if _state["connected"] and (time.time() - _state["last_frame"]) > HEARTBEAT_TIMEOUT_S:
+            _state["connected"] = False
+            await hub.broadcast(sb.disconnected_frame())
+
+
+# ---------- app ----------
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    loop = asyncio.get_running_loop()
+    threading.Thread(target=_reader_thread, args=(loop,), daemon=True).start()
+    wd = asyncio.create_task(_watchdog())
+    try:
+        yield
+    finally:
+        wd.cancel()
+
+
+app = FastAPI(title="Wearable Watch Real Server", lifespan=lifespan)
+
+
+@app.websocket("/ws")
+async def ws_endpoint(ws: WebSocket) -> None:
+    await ws.accept()
+    await hub.add(ws)
+    try:
+        while True:
+            await ws.receive_text()  # clients may ping; nothing to act on yet
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
+        await hub.remove(ws)
+
+
+app.mount("/", StaticFiles(directory=str(STATIC_DIR), html=True), name="static")
+
+
+# ---------- LAN IP + QR banner (same as demo-server) ----------
+
+def get_local_ip() -> str:
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.255.255.255", 1))
+        ip = s.getsockname()[0]
+    except Exception:
+        ip = "127.0.0.1"
+    finally:
+        s.close()
+    return ip
+
+
+def print_banner(url: str) -> None:
+    print("\n" + "=" * 60)
+    print(" WEARABLE WATCH REAL SERVER")
+    print("=" * 60)
+    print(f" Open on iPhone / Android (same Wi-Fi):  {url}")
+    print("-" * 60)
+    qr = qrcode.QRCode(border=1)
+    qr.add_data(url)
+    qr.make()
+    try:
+        qr.print_ascii(invert=True)
+    except UnicodeEncodeError:
+        buf = io.StringIO()
+        qr.print_ascii(out=buf, invert=True)
+        try:
+            sys.stdout.buffer.write(buf.getvalue().encode("utf-8"))
+            sys.stdout.flush()
+        except Exception:
+            print("[QR rendering unavailable in this terminal — use the URL above]")
+    print("=" * 60 + "\n")
+
+
+if __name__ == "__main__":
+    import uvicorn
+    ip = get_local_ip()
+    url = f"http://{ip}:{PORT}"
+    print_banner(url)
+    uvicorn.run(app, host="0.0.0.0", port=PORT, log_level="warning")

@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#0b0f14">
+<title>Wearable Watch Demo</title>
+<style>
+  :root {
+    --bg: #0b0f14;
+    --panel: #121821;
+    --panel-2: #19212c;
+    --line: #1f2a38;
+    --text: #e6edf3;
+    --muted: #8b96a5;
+    --ok: #3ddc97;
+    --warn: #ffb547;
+    --bad: #ff5b5b;
+    --ecg: #ff5b7c;
+    --ppg: #5cd0ff;
+    --temp: #ffce5b;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans KR", system-ui, sans-serif;
+    overscroll-behavior: none; }
+  .wrap { max-width: 720px; margin: 0 auto; padding: 12px; }
+
+  /* status bar */
+  .status {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 12px 14px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--bad);
+         box-shadow: 0 0 8px rgba(0,0,0,0.4); }
+  .dot.on { background: var(--ok); box-shadow: 0 0 12px var(--ok); }
+  .status-text { flex: 1; min-width: 0; }
+  .status-title { font-weight: 600; font-size: 15px; }
+  .status-sub { color: var(--muted); font-size: 12px; margin-top: 2px;
+                font-variant-numeric: tabular-nums; }
+  .bars { display: flex; gap: 2px; align-items: end; }
+  .bars span { width: 4px; background: var(--muted); border-radius: 1px; }
+  .bars span:nth-child(1) { height: 5px; }
+  .bars span:nth-child(2) { height: 8px; }
+  .bars span:nth-child(3) { height: 11px; }
+  .bars span:nth-child(4) { height: 14px; }
+  .bars.b1 span:nth-child(1) { background: var(--ok); }
+  .bars.b2 span:nth-child(-n+2) { background: var(--ok); }
+  .bars.b3 span:nth-child(-n+3) { background: var(--ok); }
+  .bars.b4 span { background: var(--ok); }
+  .battery {
+    display: flex; align-items: center; gap: 4px;
+    color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums;
+  }
+  .battery-icon {
+    width: 22px; height: 11px; border: 1.5px solid var(--muted);
+    border-radius: 2px; position: relative; padding: 1px;
+  }
+  .battery-icon::after {
+    content: ""; position: absolute; right: -3px; top: 3px;
+    width: 2px; height: 5px; background: var(--muted); border-radius: 0 1px 1px 0;
+  }
+  .battery-fill { height: 100%; background: var(--ok); border-radius: 1px; transition: width 0.4s; }
+  .battery-fill.low { background: var(--warn); }
+  .battery-fill.crit { background: var(--bad); }
+
+  /* graph panels */
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    margin-bottom: 12px;
+    overflow: hidden;
+  }
+  .panel-head {
+    display: flex; justify-content: space-between; align-items: baseline;
+    padding: 12px 14px 6px;
+  }
+  .panel-title { font-weight: 600; font-size: 14px; letter-spacing: 0.4px; }
+  .panel-title .tag { color: var(--muted); font-weight: 400; margin-left: 6px;
+                      font-size: 11px; }
+  .panel-value { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .panel-value .unit { color: var(--muted); font-size: 12px; font-weight: 500;
+                       margin-left: 3px; }
+  .panel-value.ecg { color: var(--ecg); }
+  .panel-value.ppg { color: var(--ppg); }
+  .panel-value.temp { color: var(--temp); }
+  .canvas-wrap { padding: 0 8px 10px; }
+  canvas { width: 100%; display: block; border-radius: 8px;
+           background: var(--panel-2); }
+  .ecg canvas, .ppg canvas { height: 130px; }
+  .temp canvas { height: 90px; }
+
+  /* footer / controls */
+  .controls {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 12px 14px;
+    display: flex; gap: 10px; align-items: center; justify-content: space-between;
+  }
+  .controls small { color: var(--muted); font-size: 11px; }
+  button {
+    background: var(--bad);
+    color: white;
+    border: none;
+    border-radius: 10px;
+    padding: 10px 14px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: transform 0.05s, opacity 0.2s;
+  }
+  button:active { transform: scale(0.97); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  .stale { opacity: 0.35; transition: opacity 0.3s; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="status" id="statusBar">
+    <span class="dot" id="dot"></span>
+    <div class="status-text">
+      <div class="status-title" id="statusTitle">Connecting…</div>
+      <div class="status-sub" id="statusSub">—</div>
+    </div>
+    <div class="bars" id="rssiBars"><span></span><span></span><span></span><span></span></div>
+    <div class="battery">
+      <span id="batteryPct">—</span>
+      <div class="battery-icon"><div class="battery-fill" id="batteryFill" style="width: 0%"></div></div>
+    </div>
+  </div>
+
+  <div class="panel ecg">
+    <div class="panel-head">
+      <div class="panel-title">ECG <span class="tag">240 Hz · 5 s window</span></div>
+      <div class="panel-value ecg"><span id="hrVal">—</span><span class="unit">bpm</span></div>
+    </div>
+    <div class="canvas-wrap"><canvas id="ecgCanvas"></canvas></div>
+  </div>
+
+  <div class="panel ppg">
+    <div class="panel-head">
+      <div class="panel-title">PPG <span class="tag">100 Hz · 5 s window</span></div>
+      <div class="panel-value ppg"><span id="spo2Val">—</span><span class="unit">% SpO₂</span></div>
+    </div>
+    <div class="canvas-wrap"><canvas id="ppgCanvas"></canvas></div>
+  </div>
+
+  <div class="panel temp">
+    <div class="panel-head">
+      <div class="panel-title">Temperature <span class="tag">1 Hz · 60 s window</span></div>
+      <div class="panel-value temp"><span id="tempVal">—</span><span class="unit">°C</span></div>
+    </div>
+    <div class="canvas-wrap"><canvas id="tempCanvas"></canvas></div>
+  </div>
+
+  <div class="controls">
+    <small>ESP32 BLE simulation</small>
+    <button id="disconnectBtn">Inject Disconnect (4s)</button>
+  </div>
+
+</div>
+
+<script>
+class Plot {
+  constructor(canvas, { color, windowSec, sr, yMin, yMax, autoscale }) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.color = color;
+    this.bufSize = Math.max(2, Math.ceil(windowSec * sr));
+    this.buf = new Float32Array(this.bufSize);
+    this.head = 0;
+    this.count = 0;
+    this.yMin = yMin;
+    this.yMax = yMax;
+    this.autoscale = !!autoscale;
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+  }
+  push(samples) {
+    for (const s of samples) {
+      if (!Number.isFinite(s)) continue;
+      this.buf[this.head] = s;
+      this.head = (this.head + 1) % this.bufSize;
+      if (this.count < this.bufSize) this.count++;
+    }
+  }
+  resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const r = this.canvas.getBoundingClientRect();
+    this.canvas.width = Math.max(1, Math.floor(r.width * dpr));
+    this.canvas.height = Math.max(1, Math.floor(r.height * dpr));
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.w = r.width;
+    this.h = r.height;
+  }
+  _range() {
+    if (!this.autoscale) return [this.yMin, this.yMax];
+    let lo = +Infinity, hi = -Infinity;
+    for (let i = 0; i < this.count; i++) {
+      const idx = (this.head - this.count + i + this.bufSize) % this.bufSize;
+      const v = this.buf[idx];
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+    if (!isFinite(lo) || !isFinite(hi)) return [this.yMin, this.yMax];
+    const pad = Math.max((hi - lo) * 0.15, 0.05);
+    return [lo - pad, hi + pad];
+  }
+  draw() {
+    const ctx = this.ctx;
+    ctx.fillStyle = '#19212c';
+    ctx.fillRect(0, 0, this.w, this.h);
+
+    // gridlines
+    ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+    ctx.lineWidth = 1;
+    for (let i = 1; i < 4; i++) {
+      const y = (this.h / 4) * i;
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(this.w, y); ctx.stroke();
+    }
+    for (let i = 1; i < 5; i++) {
+      const x = (this.w / 5) * i;
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, this.h); ctx.stroke();
+    }
+
+    if (this.count < 2) return;
+    const [yMin, yMax] = this._range();
+    const yRange = (yMax - yMin) || 1;
+    ctx.strokeStyle = this.color;
+    ctx.lineWidth = 1.7;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    const N = this.count;
+    for (let i = 0; i < N; i++) {
+      const idx = (this.head - N + i + this.bufSize) % this.bufSize;
+      const x = ((i + (this.bufSize - N)) / (this.bufSize - 1)) * this.w;
+      const v = this.buf[idx];
+      const y = this.h - ((v - yMin) / yRange) * this.h;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+}
+
+const ecgPlot  = new Plot(document.getElementById('ecgCanvas'),
+                          { color: '#ff5b7c', windowSec: 5, sr: 240, yMin: -0.4, yMax: 1.4 });
+const ppgPlot  = new Plot(document.getElementById('ppgCanvas'),
+                          { color: '#5cd0ff', windowSec: 5, sr: 100, yMin: -0.2, yMax: 1.2 });
+const tempPlot = new Plot(document.getElementById('tempCanvas'),
+                          { color: '#ffce5b', windowSec: 60, sr: 1, yMin: 36.0, yMax: 37.2,
+                            autoscale: true });
+
+const dot = document.getElementById('dot');
+const statusTitle = document.getElementById('statusTitle');
+const statusSub   = document.getElementById('statusSub');
+const rssiBars    = document.getElementById('rssiBars');
+const hrVal       = document.getElementById('hrVal');
+const spo2Val     = document.getElementById('spo2Val');
+const tempVal     = document.getElementById('tempVal');
+const batteryPct  = document.getElementById('batteryPct');
+const batteryFill = document.getElementById('batteryFill');
+const disconnectBtn = document.getElementById('disconnectBtn');
+
+function applyStatus(s) {
+  if (s.connected) {
+    dot.classList.add('on');
+    statusTitle.textContent = 'ESP32 Connected';
+    statusSub.textContent = `RSSI ${s.rssi} dBm  ·  BLE link active`;
+    // bars 1-4 by RSSI strength
+    const r = s.rssi;
+    let level = 1;
+    if (r >= -50) level = 4;
+    else if (r >= -60) level = 3;
+    else if (r >= -70) level = 2;
+    rssiBars.className = 'bars b' + level;
+    document.querySelectorAll('.panel-value').forEach(el => el.classList.remove('stale'));
+  } else {
+    dot.classList.remove('on');
+    statusTitle.textContent = 'ESP32 Disconnected';
+    statusSub.textContent = 'No BLE link  ·  awaiting reconnection';
+    rssiBars.className = 'bars';
+    document.querySelectorAll('.panel-value').forEach(el => el.classList.add('stale'));
+  }
+  if (s.hr != null) hrVal.textContent = s.hr;
+  if (s.spo2 != null) spo2Val.textContent = s.spo2;
+  if (s.temp != null) tempVal.textContent = s.temp.toFixed(2);
+  if (s.battery != null) {
+    batteryPct.textContent = Math.round(s.battery) + '%';
+    batteryFill.style.width = s.battery + '%';
+    batteryFill.classList.toggle('low', s.battery < 30);
+    batteryFill.classList.toggle('crit', s.battery < 18);
+  }
+  if (s.temp != null) tempPlot.push([s.temp]);
+}
+
+let ws = null;
+function connectWS() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const url = `${proto}://${location.host}/ws`;
+  ws = new WebSocket(url);
+  ws.onopen = () => {
+    statusTitle.textContent = 'Linking…';
+    statusSub.textContent = 'WebSocket connected';
+  };
+  ws.onclose = () => {
+    statusTitle.textContent = 'Server unreachable';
+    statusSub.textContent = 'reconnecting in 1s…';
+    dot.classList.remove('on');
+    setTimeout(connectWS, 1000);
+  };
+  ws.onerror = () => {};
+  ws.onmessage = (ev) => {
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch { return; }
+    if (msg.type === 'wave') {
+      if (msg.ecg) ecgPlot.push(msg.ecg);
+      if (msg.ppg) ppgPlot.push(msg.ppg);
+    } else if (msg.type === 'status') {
+      applyStatus(msg.status || {});
+    }
+  };
+}
+connectWS();
+
+disconnectBtn.addEventListener('click', () => {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ action: 'inject_disconnect' }));
+    disconnectBtn.disabled = true;
+    setTimeout(() => { disconnectBtn.disabled = false; }, 4500);
+  }
+});
+
+function loop() {
+  ecgPlot.draw();
+  ppgPlot.draw();
+  tempPlot.draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

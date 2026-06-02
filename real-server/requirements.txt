@@ -1,0 +1,6 @@
+fastapi>=0.110
+uvicorn[standard]>=0.27
+qrcode[pil]>=7.4
+pyserial>=3.5
+# dev/test
+pytest>=8.0
