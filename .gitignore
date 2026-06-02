@@ -1,0 +1,38 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.python-version
+
+# --- Virtual env / tooling ---
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+
+# --- OS metadata ---
+.DS_Store
+.AppleDouble
+Thumbs.db
+desktop.ini
+
+# --- Editor ---
+.vscode/
+.idea/
+*.swp
+
+# --- Arduino / PlatformIO build artifacts (added in later phases) ---
+build/
+.pio/
+*.bin
+*.elf
+*.hex
+
+# --- Media / course materials (NEVER commit recordings or lecture PDFs) ---
+*.m4a
+*.mp3
+*.wav
+*.mp4
+*.mov
