@@ -31,9 +31,24 @@ class TestParseEsp32Line:
         assert sb.parse_esp32_line('{"uptime":5}') is None
 
     def test_unknown_type_returns_none(self):
-        # Future sensor types (temp/ppg/ecg) are added in later phases via TDD;
+        # Future sensor types (ppg/ecg) are added in later phases via TDD;
         # until then an unrecognised type is dropped, not crashed on.
         assert sb.parse_esp32_line('{"type":"banana"}') is None
+
+
+class TestParseTemp:
+    def test_parses_temp_value(self):
+        line = '{"type":"temp","value":36.73}'
+        assert sb.parse_esp32_line(line) == {"kind": "temp", "value": 36.73}
+
+    def test_parses_integer_temp_as_float(self):
+        assert sb.parse_esp32_line('{"type":"temp","value":37}') == {"kind": "temp", "value": 37.0}
+
+    def test_temp_without_value_returns_none(self):
+        assert sb.parse_esp32_line('{"type":"temp"}') is None
+
+    def test_temp_with_non_numeric_value_returns_none(self):
+        assert sb.parse_esp32_line('{"type":"temp","value":"hot"}') is None
 
 
 class TestEventToFrame:
@@ -50,6 +65,19 @@ class TestEventToFrame:
         s = frame["status"]
         for key in ("rssi", "battery", "hr", "spo2", "temp"):
             assert key in s
+            assert s[key] is None
+
+    def test_temp_event_becomes_status_frame_with_temp(self):
+        frame = sb.event_to_frame({"kind": "temp", "value": 36.73})
+        assert frame["type"] == "status"
+        assert frame["status"]["connected"] is True
+        assert frame["status"]["temp"] == 36.73
+
+    def test_temp_frame_nulls_other_sensor_fields(self):
+        # The dashboard ignores null fields, so a temp update must not clobber
+        # hr/spo2 (which arrive on separate PPG/ECG frames in later phases).
+        s = sb.event_to_frame({"kind": "temp", "value": 36.5})["status"]
+        for key in ("hr", "spo2", "rssi", "battery"):
             assert s[key] is None
 
     def test_unknown_event_returns_none(self):

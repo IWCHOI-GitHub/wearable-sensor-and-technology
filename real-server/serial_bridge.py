@@ -6,6 +6,7 @@ these functions.
 """
 import itertools
 import json
+import math
 import time
 
 
@@ -25,12 +26,23 @@ def parse_esp32_line(line: str):
     if not isinstance(obj, dict):
         return None
 
-    if obj.get("type") == "heartbeat":
+    msg_type = obj.get("type")
+
+    if msg_type == "heartbeat":
         try:
             uptime = int(obj.get("uptime", 0))
         except (TypeError, ValueError):
             uptime = 0
         return {"kind": "heartbeat", "uptime": uptime}
+
+    if msg_type == "temp":
+        if "value" not in obj:
+            return None
+        try:
+            value = float(obj["value"])
+        except (TypeError, ValueError):
+            return None
+        return {"kind": "temp", "value": value}
 
     return None
 
@@ -40,18 +52,7 @@ def disconnected_frame():
 
     Emitted by the server's watchdog when heartbeats stop arriving.
     """
-    return {
-        "type": "status",
-        "status": {
-            "connected": False,
-            "uptime": None,
-            "rssi": None,
-            "battery": None,
-            "hr": None,
-            "spo2": None,
-            "temp": None,
-        },
-    }
+    return _status_frame(connected=False)
 
 
 def frames_from_lines(lines):
@@ -122,19 +123,43 @@ def simulated_heartbeat_lines(period_s=1.0, count=None):
         time.sleep(period_s)
 
 
+def simulated_device_lines(period_s=1.0, count=None):
+    """Synthetic ESP32 stream (heartbeat + temp) for hardware-free testing.
+
+    Lets the dashboard show a moving temperature without an MAX30205 wired up.
+    As later phases land, PPG/ECG lines will be added here too.
+    """
+    counter = itertools.count() if count is None else iter(range(count))
+    for i in counter:
+        ts = int(i * period_s * 1000)
+        yield json.dumps({"type": "heartbeat", "ts": ts, "uptime": i})
+        temp = round(36.6 + 0.2 * math.sin(i / 5.0), 2)
+        yield json.dumps({"type": "temp", "value": temp})
+        time.sleep(period_s)
+
+
+def _status_frame(connected=True, **fields):
+    """Build a full status frame. Unspecified sensor fields are null so the
+    dashboard (which ignores null fields) never clobbers values from other
+    message types."""
+    status = {
+        "connected": connected,
+        "uptime": None,
+        "rssi": None,
+        "battery": None,
+        "hr": None,
+        "spo2": None,
+        "temp": None,
+    }
+    status.update(fields)
+    return {"type": "status", "status": status}
+
+
 def event_to_frame(event: dict):
     """Translate a parsed event into a dashboard WebSocket frame, or None."""
-    if event.get("kind") == "heartbeat":
-        return {
-            "type": "status",
-            "status": {
-                "connected": True,
-                "uptime": event.get("uptime", 0),
-                "rssi": None,
-                "battery": None,
-                "hr": None,
-                "spo2": None,
-                "temp": None,
-            },
-        }
+    kind = event.get("kind")
+    if kind == "heartbeat":
+        return _status_frame(uptime=event.get("uptime", 0))
+    if kind == "temp":
+        return _status_frame(temp=event["value"])
     return None

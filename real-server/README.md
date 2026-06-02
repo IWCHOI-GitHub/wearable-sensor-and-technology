@@ -2,8 +2,12 @@
 
 ESP32와 통신해 **진짜 센서 데이터**를 받아 브라우저로 실시간 표시하는 서버. [`demo-server/`](../demo-server/)의 mock 데이터 생성기를 실제 하드웨어 데이터 소스로 교체한 버전.
 
-> **상태**: 🚧 단계적 구현 예정. 아래 Phase 순서대로, **각 단계가 정상 동작하는 것을 확인한 뒤** 다음으로 넘어간다.
+> **상태**: 🚧 단계적 구현 중. **Phase 2(통신)·Phase 3(온도) 완료** — Python은 하드웨어 없이 검증됨(`SOURCE=serial_sim`), 펌웨어는 Mac에서 flash 대기. 다음은 Phase 4(PPG).
 > **실행 환경**: macOS (Arduino IDE + Python). ESP32를 USB로 연결하고 시작.
+
+### 확정 사항 (부품·배선)
+- 온도 **MAX30205** (I2C 0x48), PPG **MAX30102** (I2C 0x57), ECG **AD8232** (아날로그 GPIO34). 배선표는 [`firmware/README.md`](firmware/README.md).
+- **신호처리는 서버에서**: 펌웨어는 raw 샘플만 전송, HR/SpO2/R-peak는 `serial_bridge.py`에서 계산 → 단위테스트로 검증. (온도는 MAX30205가 calibrated °C를 직접 출력하므로 처리 불필요.)
 
 ## 설계 원칙
 
@@ -29,14 +33,16 @@ real-server/
 
 ## 단계별 빌드 플랜
 
-### Phase 2 — ESP32 ↔ Mac USB 시리얼: 연결만 (센서 0개)
+### Phase 2 — ESP32 ↔ Mac USB 시리얼: 연결만 (센서 0개) ✅
 ESP32가 1Hz로 `{"type":"heartbeat","ts":...,"uptime":...}` JSON 한 줄씩 `Serial.println`.
 서버는 `serial_bridge.py`(pyserial)로 `/dev/cu.usbmodem*`을 자동 탐색해 라인을 읽고 Hub로 broadcast.
-- **검증**: 대시보드 상단 상태가 "ESP32 Serial Connected · uptime Ns"로 갱신.
+- **검증**: 대시보드 상단 상태가 "ESP32 Connected"로 갱신. heartbeat 끊기면 3초 뒤 watchdog이 "Disconnected"로 전환.
+- **완료**: 파서/watchdog 단위테스트 + `serial_sim` end-to-end 통과. 펌웨어 `firmware/01_heartbeat`.
 
-### Phase 3 — Temperature (signal processing 불필요)
-온도 브레이크아웃 와이어 연결 → 펌웨어에 `{"type":"temp","value":36.7}` 추가.
-- **검증**: 손가락 접촉/해제에 따라 Temp 그래프가 실제로 움직임. Calibration 상수로 36.5±0.5°C 안착.
+### Phase 3 — Temperature (MAX30205, signal processing 불필요) ✅
+MAX30205(I2C 0x48)를 SDA19/SCL22에 연결 → 펌웨어가 온도 register(0x00)를 읽어 `{"type":"temp","value":36.73}`를 1Hz 전송. MAX30205는 calibrated °C를 직접 출력(±0.1°C)하므로 raw 변환만 필요(`raw/256`).
+- **검증**: 손가락 접촉/해제에 따라 Temp 그래프가 실제로 움직임. (Mac에서 flash 후 확인)
+- **완료**: temp 파서 단위테스트 + `serial_sim`(heartbeat+temp) end-to-end 통과. 펌웨어 `firmware/02_temp`.
 
 ### Phase 4 — PPG (waveform + SpO2)
 PPG breakout(MAX30102 등) I2C 연결 → 100Hz 샘플링, 배치 전송. HR(peak detection) + SpO2(Red/IR ratio) 추출.
@@ -63,10 +69,10 @@ USB 제거 → 배터리 + BLE. `serial_bridge.py`를 `ble_bridge.py`(bleak)로 
 
 ESP32 → 서버 (USB 시리얼, 줄 단위 JSON):
 ```jsonc
-{"type":"heartbeat","ts":12345,"uptime":12}   // Phase 2
-{"type":"temp","value":36.7}                    // Phase 3
-{"type":"ppg","ir":[...],"red":[...]}           // Phase 4
-{"type":"ecg","raw":[...]}                       // Phase 5
+{"type":"heartbeat","ts":12345,"uptime":12}   // Phase 2 ✅ 확정
+{"type":"temp","value":36.73}                   // Phase 3 ✅ 확정
+{"type":"ppg","ir":[...],"red":[...]}           // Phase 4 (초안)
+{"type":"ecg","raw":[...],"leadsOff":false}     // Phase 5 (초안)
 ```
 
-> 시리얼 JSON 포맷은 펌웨어 담당과 합의 후 확정. 위는 초안.
+> heartbeat·temp 포맷은 구현·검증 완료. ppg·ecg는 Phase 4~5에서 TDD로 파서를 확장하며 확정.

@@ -8,14 +8,29 @@ ESP32 보드에 올리는 펌웨어. **Arduino IDE**(+ ESP32 board package)로 �
 
 ## 펌웨어 단계 (서버 Phase와 1:1 대응)
 
-| 폴더 | Phase | 내용 | 상태 |
-|---|---|---|---|
-| [`01_heartbeat/`](01_heartbeat/) | 2 | 센서 없음. 1Hz JSON heartbeat로 USB 시리얼 통신 확인 | ✅ 작성 완료 |
-| `02_temp/` | 3 | + Temperature 센서 | ⬜ 부품번호 확인 후 작성 |
-| `03_ppg/` | 4 | + PPG (MAX30102 등) | ⬜ 부품번호 확인 후 작성 |
-| `04_ecg/` | 5 | + ECG (AD8232 등) | ⬜ 부품번호 확인 후 작성 |
+| 폴더 | Phase | 센서 | 인터페이스 | 상태 |
+|---|---|---|---|---|
+| [`01_heartbeat/`](01_heartbeat/) | 2 | 없음 (통신 확인) | USB serial | ✅ 작성 완료 |
+| [`02_temp/`](02_temp/) | 3 | **MAX30205** | I2C `0x48` | ✅ 작성 완료 (flash 대기) |
+| `03_ppg/` | 4 | **MAX30102** | I2C `0x57` | ⬜ 다음 |
+| `04_ecg/` | 5 | **AD8232** | 아날로그 ADC | ⬜ 다음 |
 
-**왜 02~04는 아직 비어 있나**: 센서 펌웨어는 실제 브레이크아웃 **부품번호와 Arduino 라이브러리**가 확정돼야 정확히 쓸 수 있다 (예: PPG가 MAX30102인지 MAX86150인지에 따라 라이브러리·레지스터가 다름). Lab Kit 부품 확인 후, 각 폴더에서 TDD로 서버 파서를 먼저 확장하고 펌웨어를 작성한다.
+### 확정된 배선 (ESP32)
+
+```
+MAX30205 (온도, I2C 0x48)      MAX30102 (PPG, I2C 0x57)      AD8232 (ECG, 아날로그)
+  VCC -> 3V3                     VIN -> 3V3                    3.3V   -> 3V3
+  GND -> GND                     GND -> GND                    GND    -> GND
+  SDA -> GPIO19                  SDA -> GPIO19                 OUTPUT -> GPIO34 (ADC1_CH6, input-only)
+  SCL -> GPIO22                  SCL -> GPIO22                 LO-    -> GPIO32
+  A0/A1/A2 -> GND (주소 0x48)    INT -> GPIO27                 LO+    -> GPIO33
+  OS  -> 미연결                  IRD/RD -> 미연결              SDN    -> 3V3 (항상 ON)
+```
+
+- MAX30205·MAX30102는 **같은 I2C 버스(SDA19/SCL22)** 공유 — 주소가 달라(0x48/0x57) 충돌 없음.
+- AD8232 OUTPUT은 ESP32 **ADC1**(GPIO34)에 연결 — Wi-Fi 켜져도 ADC1은 정상 동작 (ADC2는 Wi-Fi와 충돌하므로 회피).
+
+**03~04 작성 방식**: 각 폴더에서 TDD로 서버 파서(`serial_bridge.py`)를 먼저 확장하고(RED→GREEN) 펌웨어를 작성한다. PPG/ECG는 raw 샘플만 전송하고 HR/SpO2/R-peak는 서버에서 계산(테스트 가능).
 
 ## 시리얼 프로토콜 (펌웨어 → 서버, 줄 단위 JSON @ 115200)
 
