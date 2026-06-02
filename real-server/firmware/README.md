@@ -10,10 +10,10 @@ ESP32 보드에 올리는 펌웨어. **Arduino IDE**(+ ESP32 board package)로 �
 
 | 폴더 | Phase | 센서 | 인터페이스 | 상태 |
 |---|---|---|---|---|
-| [`01_heartbeat/`](01_heartbeat/) | 2 | 없음 (통신 확인) | USB serial | ✅ 작성 완료 |
+| [`01_heartbeat/`](01_heartbeat/) | 2 | 없음 (통신 확인) | USB serial | ✅ 작성 완료 (flash 대기) |
 | [`02_temp/`](02_temp/) | 3 | **MAX30205** | I2C `0x48` | ✅ 작성 완료 (flash 대기) |
-| `03_ppg/` | 4 | **MAX30102** | I2C `0x57` | ⬜ 다음 |
-| `04_ecg/` | 5 | **AD8232** | 아날로그 ADC | ⬜ 다음 |
+| [`03_ppg/`](03_ppg/) | 4 | **MAX30102** | I2C `0x57` | ✅ 작성 완료 (flash 대기) |
+| [`04_ecg/`](04_ecg/) | 5 | **AD8232** | 아날로그 ADC (GPIO34) | ✅ 작성 완료 (flash 대기) |
 
 ### 확정된 배선 (ESP32)
 
@@ -30,7 +30,9 @@ MAX30205 (온도, I2C 0x48)      MAX30102 (PPG, I2C 0x57)      AD8232 (ECG, 아�
 - MAX30205·MAX30102는 **같은 I2C 버스(SDA19/SCL22)** 공유 — 주소가 달라(0x48/0x57) 충돌 없음.
 - AD8232 OUTPUT은 ESP32 **ADC1**(GPIO34)에 연결 — Wi-Fi 켜져도 ADC1은 정상 동작 (ADC2는 Wi-Fi와 충돌하므로 회피).
 
-**03~04 작성 방식**: 각 폴더에서 TDD로 서버 파서(`serial_bridge.py`)를 먼저 확장하고(RED→GREEN) 펌웨어를 작성한다. PPG/ECG는 raw 샘플만 전송하고 HR/SpO2/R-peak는 서버에서 계산(테스트 가능).
+**작성 방식**: 각 센서마다 TDD로 서버 파서·신호처리(`serial_bridge.py`, `signal_processing.py`)를 먼저 확장하고(RED→GREEN) 펌웨어를 작성했다. PPG/ECG는 raw 샘플만 전송하고 HR/SpO2/R-peak는 서버에서 계산 → 합성 신호로 단위테스트 검증 완료 (HR 72bpm, SpO2 98.8% 등).
+
+> ⚠️ 펌웨어(.ino)는 **실제 하드웨어에 flash하기 전까지 검증되지 않았다**. 레지스터/라이브러리 사용은 데이터시트 기준으로 작성했으나, Mac에서 ESP32에 올려 Serial Monitor로 raw 출력을 먼저 확인할 것.
 
 ## 시리얼 프로토콜 (펌웨어 → 서버, 줄 단위 JSON @ 115200)
 

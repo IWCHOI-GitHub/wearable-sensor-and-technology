@@ -54,6 +54,12 @@ def parse_esp32_line(line: str):
             return None
         return {"kind": "ppg", "ir": ir, "red": red}
 
+    if msg_type == "ecg":
+        raw = _as_float_list(obj.get("raw"))
+        if raw is None or not raw:
+            return None
+        return {"kind": "ecg", "raw": raw, "leadsOff": bool(obj.get("leadsOff", False))}
+
     return None
 
 
@@ -153,6 +159,7 @@ def simulated_device_lines(period_s=0.1, count=None):
     """
     fs_ppg = 100
     hr_hz = 1.2  # 72 bpm
+    ecg_period = int(240 * 60 / 72)  # R-peak spacing at 240 Hz, 72 bpm
     counter = itertools.count() if count is None else iter(range(count))
     for i in counter:
         ir, red = [], []
@@ -162,6 +169,13 @@ def simulated_device_lines(period_s=0.1, count=None):
             ir.append(round(50000 + 500 * wave, 1))
             red.append(round(40000 + 180 * wave, 1))
         yield json.dumps({"type": "ppg", "ir": ir, "red": red})
+
+        ecg = []
+        for k in range(24):  # 24 samples per tick = 240 Hz
+            idx = i * 24 + k
+            ecg.append(1.0 if (idx % ecg_period) == 0 else round(0.02 * math.sin(idx / 6.0), 3))
+        yield json.dumps({"type": "ecg", "raw": ecg, "leadsOff": False})
+
         if i % 10 == 0:  # once per second
             yield json.dumps({"type": "heartbeat", "ts": int(i * period_s * 1000), "uptime": i // 10})
             temp = round(36.6 + 0.2 * math.sin(i / 50.0), 2)
@@ -228,6 +242,19 @@ class StreamProcessor:
             spo2 = sp.compute_spo2(list(self.ppg_ir), list(self.ppg_red))
             if hr is not None or spo2 is not None:
                 frames.append(_status_frame(hr=hr, spo2=spo2))
+            return frames
+
+        if kind == "ecg":
+            # Always show the trace; but leads-off data is meaningless for HR,
+            # so drop the buffer and report nothing rather than a bogus rate.
+            if event.get("leadsOff"):
+                self.ecg.clear()
+                return [{"type": "wave", "ecg": event["raw"]}]
+            self.ecg.extend(event["raw"])
+            frames = [{"type": "wave", "ecg": event["raw"]}]
+            hr = sp.estimate_hr_bpm(list(self.ecg), self.ecg_sr)
+            if hr is not None:
+                frames.append(_status_frame(hr=hr))
             return frames
 
         return []

@@ -109,6 +109,71 @@ class TestStreamProcessorPpg:
         assert last_spo2 is not None and 70 <= last_spo2 <= 100
 
 
+class TestParseEcg:
+    def test_parses_ecg_raw_and_leadsoff(self):
+        line = '{"type":"ecg","raw":[1,2,3],"leadsOff":false}'
+        assert sb.parse_esp32_line(line) == {
+            "kind": "ecg", "raw": [1.0, 2.0, 3.0], "leadsOff": False
+        }
+
+    def test_ecg_leadsoff_defaults_false_when_absent(self):
+        assert sb.parse_esp32_line('{"type":"ecg","raw":[1,2]}') == {
+            "kind": "ecg", "raw": [1.0, 2.0], "leadsOff": False
+        }
+
+    def test_ecg_leadsoff_true(self):
+        ev = sb.parse_esp32_line('{"type":"ecg","raw":[0],"leadsOff":true}')
+        assert ev["leadsOff"] is True
+
+    def test_ecg_missing_raw_returns_none(self):
+        assert sb.parse_esp32_line('{"type":"ecg","leadsOff":false}') is None
+
+    def test_ecg_empty_raw_returns_none(self):
+        assert sb.parse_esp32_line('{"type":"ecg","raw":[]}') is None
+
+    def test_ecg_non_numeric_raw_returns_none(self):
+        assert sb.parse_esp32_line('{"type":"ecg","raw":["x"]}') is None
+
+
+def _ecg_spikes(start, n, fs=240, bpm=75, amp=1.0):
+    """A baseline-ish ECG with a sharp R-peak every 60/bpm seconds."""
+    period = int(fs * 60 / bpm)
+    out = []
+    for i in range(start, start + n):
+        out.append(amp if (i % period) == 0 else 0.0)
+    return out
+
+
+class TestStreamProcessorEcg:
+    def test_ecg_batch_yields_wave_frame(self):
+        proc = sb.StreamProcessor()
+        frames = proc.handle({"kind": "ecg", "raw": [0.0, 1.0, 0.0], "leadsOff": False})
+        waves = [f for f in frames if f["type"] == "wave"]
+        assert len(waves) == 1
+        assert waves[0]["ecg"] == [0.0, 1.0, 0.0]
+
+    def test_ecg_stream_reports_hr_from_r_peaks(self):
+        proc = sb.StreamProcessor(ecg_sr=240)
+        last_hr = None
+        for start in range(0, 240 * 6, 24):  # 6 s in 24-sample batches
+            batch = _ecg_spikes(start, 24)
+            for frame in proc.handle({"kind": "ecg", "raw": batch, "leadsOff": False}):
+                if frame["type"] == "status" and frame["status"]["hr"] is not None:
+                    last_hr = frame["status"]["hr"]
+        assert last_hr is not None and 72 <= last_hr <= 78
+
+    def test_leads_off_does_not_report_hr(self):
+        proc = sb.StreamProcessor(ecg_sr=240)
+        # First build up a good buffer...
+        for start in range(0, 240 * 3, 24):
+            proc.handle({"kind": "ecg", "raw": _ecg_spikes(start, 24), "leadsOff": False})
+        # ...then leads come off: no HR should be reported on that event.
+        frames = proc.handle({"kind": "ecg", "raw": [0.0] * 24, "leadsOff": True})
+        assert all(
+            f.get("status", {}).get("hr") is None for f in frames if f["type"] == "status"
+        )
+
+
 class TestEventToFrame:
     def test_heartbeat_event_becomes_connected_status_frame(self):
         frame = sb.event_to_frame({"kind": "heartbeat", "uptime": 12})

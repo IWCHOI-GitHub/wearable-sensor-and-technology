@@ -80,7 +80,7 @@ _state = {"last_frame": 0.0, "connected": False}
 def _line_source():
     """Return an iterable of raw ESP32 serial lines for the configured SOURCE."""
     if SOURCE == "serial_sim":
-        print(" Source: serial_sim (synthetic heartbeat + temp + ppg, no hardware)")
+        print(" Source: serial_sim (synthetic heartbeat + temp + ppg + ecg, no hardware)")
         return sb.simulated_device_lines()
     port = SERIAL_PORT or sb.find_esp32_port()
     if not port:
