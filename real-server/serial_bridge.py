@@ -8,6 +8,9 @@ import itertools
 import json
 import math
 import time
+from collections import deque
+
+import signal_processing as sp
 
 
 def parse_esp32_line(line: str):
@@ -44,7 +47,24 @@ def parse_esp32_line(line: str):
             return None
         return {"kind": "temp", "value": value}
 
+    if msg_type == "ppg":
+        ir = _as_float_list(obj.get("ir"))
+        red = _as_float_list(obj.get("red"))
+        if ir is None or red is None or not ir or not red:
+            return None
+        return {"kind": "ppg", "ir": ir, "red": red}
+
     return None
+
+
+def _as_float_list(value):
+    """Coerce a JSON value to a list of floats, or None if it isn't one."""
+    if not isinstance(value, list):
+        return None
+    try:
+        return [float(x) for x in value]
+    except (TypeError, ValueError):
+        return None
 
 
 def disconnected_frame():
@@ -55,19 +75,20 @@ def disconnected_frame():
     return _status_frame(connected=False)
 
 
-def frames_from_lines(lines):
-    """Run a stream of raw serial lines through parse -> translate.
+def frames_from_lines(lines, processor=None):
+    """Run a stream of raw serial lines through parse -> StreamProcessor.
 
-    Yields one dashboard frame per recognised line; silently drops garbage.
-    `lines` is any iterable of strings, so this is fully testable without a
-    serial port (the pyserial-specific line iterator is built separately).
+    Yields dashboard frames; silently drops garbage. `lines` is any iterable of
+    strings, so this is fully testable without a serial port (the pyserial line
+    iterator is built separately). A StreamProcessor instance can be injected to
+    preserve buffer state across calls.
     """
+    proc = processor if processor is not None else StreamProcessor()
     for line in lines:
         event = parse_esp32_line(line)
         if event is None:
             continue
-        frame = event_to_frame(event)
-        if frame is not None:
+        for frame in proc.handle(event):
             yield frame
 
 
@@ -123,18 +144,28 @@ def simulated_heartbeat_lines(period_s=1.0, count=None):
         time.sleep(period_s)
 
 
-def simulated_device_lines(period_s=1.0, count=None):
-    """Synthetic ESP32 stream (heartbeat + temp) for hardware-free testing.
+def simulated_device_lines(period_s=0.1, count=None):
+    """Synthetic ESP32 stream (heartbeat + temp + ppg) for hardware-free testing.
 
-    Lets the dashboard show a moving temperature without an MAX30205 wired up.
-    As later phases land, PPG/ECG lines will be added here too.
+    Ticks at 10 Hz: each tick emits a 10-sample PPG batch (= 100 Hz, ~72 bpm with
+    a large IR DC like the real MAX30102). Heartbeat + temperature are emitted
+    once per second. Lets the full dashboard run with no hardware wired up.
     """
+    fs_ppg = 100
+    hr_hz = 1.2  # 72 bpm
     counter = itertools.count() if count is None else iter(range(count))
     for i in counter:
-        ts = int(i * period_s * 1000)
-        yield json.dumps({"type": "heartbeat", "ts": ts, "uptime": i})
-        temp = round(36.6 + 0.2 * math.sin(i / 5.0), 2)
-        yield json.dumps({"type": "temp", "value": temp})
+        ir, red = [], []
+        for k in range(10):
+            t = (i * 10 + k) / fs_ppg
+            wave = math.sin(2 * math.pi * hr_hz * t)
+            ir.append(round(50000 + 500 * wave, 1))
+            red.append(round(40000 + 180 * wave, 1))
+        yield json.dumps({"type": "ppg", "ir": ir, "red": red})
+        if i % 10 == 0:  # once per second
+            yield json.dumps({"type": "heartbeat", "ts": int(i * period_s * 1000), "uptime": i // 10})
+            temp = round(36.6 + 0.2 * math.sin(i / 50.0), 2)
+            yield json.dumps({"type": "temp", "value": temp})
         time.sleep(period_s)
 
 
@@ -156,10 +187,47 @@ def _status_frame(connected=True, **fields):
 
 
 def event_to_frame(event: dict):
-    """Translate a parsed event into a dashboard WebSocket frame, or None."""
+    """Translate a stateless event (heartbeat/temp) into a frame, or None."""
     kind = event.get("kind")
     if kind == "heartbeat":
         return _status_frame(uptime=event.get("uptime", 0))
     if kind == "temp":
         return _status_frame(temp=event["value"])
     return None
+
+
+class StreamProcessor:
+    """Turns a stream of parsed events into dashboard frames, holding the state
+    that waveform processing needs (rolling PPG/ECG buffers for HR/SpO2).
+
+    Stateless events (heartbeat/temp) delegate to event_to_frame. Waveform
+    events append to the buffer, emit a wave frame for display, and — once
+    there's enough signal — a status frame with the derived vitals.
+    """
+
+    def __init__(self, ppg_sr=100, ecg_sr=240, buffer_seconds=5):
+        self.ppg_sr = ppg_sr
+        self.ecg_sr = ecg_sr
+        self.ppg_ir = deque(maxlen=ppg_sr * buffer_seconds)
+        self.ppg_red = deque(maxlen=ppg_sr * buffer_seconds)
+        self.ecg = deque(maxlen=ecg_sr * buffer_seconds)
+
+    def handle(self, event):
+        """Return a list of frames (0, 1 or 2) for one parsed event."""
+        kind = event.get("kind")
+
+        if kind in ("heartbeat", "temp"):
+            frame = event_to_frame(event)
+            return [frame] if frame else []
+
+        if kind == "ppg":
+            self.ppg_ir.extend(event["ir"])
+            self.ppg_red.extend(event["red"])
+            frames = [{"type": "wave", "ppg": event["ir"]}]
+            hr = sp.estimate_hr_bpm(list(self.ppg_ir), self.ppg_sr)
+            spo2 = sp.compute_spo2(list(self.ppg_ir), list(self.ppg_red))
+            if hr is not None or spo2 is not None:
+                frames.append(_status_frame(hr=hr, spo2=spo2))
+            return frames
+
+        return []

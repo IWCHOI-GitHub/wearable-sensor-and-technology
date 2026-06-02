@@ -254,9 +254,11 @@ class Plot {
 }
 
 const ecgPlot  = new Plot(document.getElementById('ecgCanvas'),
-                          { color: '#ff5b7c', windowSec: 5, sr: 240, yMin: -0.4, yMax: 1.4 });
+                          { color: '#ff5b7c', windowSec: 5, sr: 240, yMin: -0.4, yMax: 1.4,
+                            autoscale: true });  // raw ADC counts — amplitude unknown
 const ppgPlot  = new Plot(document.getElementById('ppgCanvas'),
-                          { color: '#5cd0ff', windowSec: 5, sr: 100, yMin: -0.2, yMax: 1.2 });
+                          { color: '#5cd0ff', windowSec: 5, sr: 100, yMin: -0.2, yMax: 1.2,
+                            autoscale: true });  // raw IR = large DC + small AC
 const tempPlot = new Plot(document.getElementById('tempCanvas'),
                           { color: '#ffce5b', windowSec: 60, sr: 1, yMin: 36.0, yMax: 37.2,
                             autoscale: true });

@@ -3,6 +3,8 @@
 The serial line layer must be robust to garbage: real serial ports emit
 boot noise and partial lines, so anything malformed must be dropped, not crash.
 """
+import math
+
 import serial_bridge as sb
 
 
@@ -49,6 +51,62 @@ class TestParseTemp:
 
     def test_temp_with_non_numeric_value_returns_none(self):
         assert sb.parse_esp32_line('{"type":"temp","value":"hot"}') is None
+
+
+class TestParsePpg:
+    def test_parses_ppg_arrays_as_floats(self):
+        line = '{"type":"ppg","ir":[1,2,3],"red":[4,5,6]}'
+        assert sb.parse_esp32_line(line) == {
+            "kind": "ppg", "ir": [1.0, 2.0, 3.0], "red": [4.0, 5.0, 6.0]
+        }
+
+    def test_ppg_missing_red_returns_none(self):
+        assert sb.parse_esp32_line('{"type":"ppg","ir":[1,2]}') is None
+
+    def test_ppg_empty_arrays_returns_none(self):
+        assert sb.parse_esp32_line('{"type":"ppg","ir":[],"red":[]}') is None
+
+    def test_ppg_non_numeric_returns_none(self):
+        assert sb.parse_esp32_line('{"type":"ppg","ir":["x"],"red":[1]}') is None
+
+    def test_ppg_non_list_returns_none(self):
+        assert sb.parse_esp32_line('{"type":"ppg","ir":5,"red":6}') is None
+
+
+class TestStreamProcessorPpg:
+    def test_heartbeat_still_yields_connected_status(self):
+        proc = sb.StreamProcessor()
+        frames = proc.handle({"kind": "heartbeat", "uptime": 3})
+        assert len(frames) == 1
+        assert frames[0]["status"]["connected"] is True
+
+    def test_temp_still_yields_temp_status(self):
+        proc = sb.StreamProcessor()
+        frames = proc.handle({"kind": "temp", "value": 36.6})
+        assert frames[0]["status"]["temp"] == 36.6
+
+    def test_ppg_batch_yields_wave_frame_with_ir_samples(self):
+        proc = sb.StreamProcessor()
+        frames = proc.handle({"kind": "ppg", "ir": [1.0, 2.0], "red": [1.0, 2.0]})
+        waves = [f for f in frames if f["type"] == "wave"]
+        assert len(waves) == 1
+        assert waves[0]["ppg"] == [1.0, 2.0]
+
+    def test_ppg_stream_eventually_reports_hr_and_spo2(self):
+        proc = sb.StreamProcessor(ppg_sr=100)
+        fs, freq = 100, 1.25  # 75 bpm
+        last_hr, last_spo2 = None, None
+        for start in range(0, 600, 10):
+            ir = [50000 + 400 * math.sin(2 * math.pi * freq * (start + i) / fs) for i in range(10)]
+            red = [40000 + 150 * math.sin(2 * math.pi * freq * (start + i) / fs) for i in range(10)]
+            for frame in proc.handle({"kind": "ppg", "ir": ir, "red": red}):
+                if frame["type"] == "status":
+                    if frame["status"]["hr"] is not None:
+                        last_hr = frame["status"]["hr"]
+                    if frame["status"]["spo2"] is not None:
+                        last_spo2 = frame["status"]["spo2"]
+        assert last_hr is not None and 72 <= last_hr <= 78
+        assert last_spo2 is not None and 70 <= last_spo2 <= 100
 
 
 class TestEventToFrame:
