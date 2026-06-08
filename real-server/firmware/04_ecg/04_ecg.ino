@@ -6,7 +6,7 @@
  *
  * Board:  ESP32 dev board (Arduino IDE + ESP32 board package)
  * Sensor: AD8232 single-lead ECG front-end (analog out)
- * Wiring: 3.3V->3V3  GND->GND  OUTPUT->GPIO34  LO-->GPIO32  LO+->GPIO33  SDN->3V3
+ * Wiring: 3.3V->3V3  GND->GND  OUTPUT->GPIO34  LO-->GPIO33  LO+->GPIO32  SDN->3V3
  *         (GPIO34 is ADC1_CH6, input-only; ADC1 works while Wi-Fi is on.)
  * Serial: 115200 baud
  *
@@ -19,8 +19,8 @@
  */
 
 static const int PIN_ECG = 34;   // ADC1_CH6 (input-only)
-static const int PIN_LO_MINUS = 32;
-static const int PIN_LO_PLUS = 33;
+static const int PIN_LO_MINUS = 33;
+static const int PIN_LO_PLUS = 32;
 
 static const int SAMPLE_RATE = 240;
 static const int BATCH = 24;                       // samples per serial line

@@ -8,7 +8,7 @@
  * Sensor: MAX30102, I2C address 0x57
  * Library: "SparkFun MAX3010x Pulse and Proximity Sensor Library"
  *          (Arduino IDE → Library Manager → search "SparkFun MAX3010x")
- * Wiring: VIN->3V3  GND->GND  SDA->GPIO19  SCL->GPIO22  INT->GPIO27
+ * Wiring: VIN->3V3  GND->GND  SDA->GPIO19  SCL->GPIO18  INT->GPIO21
  * Serial: 115200 baud
  *
  * Output: batched raw samples, 10 samples per line at 100 Hz:
@@ -30,7 +30,7 @@
 #include "MAX30105.h"   // SparkFun MAX3010x library (covers MAX30102)
 
 static const int SDA_PIN = 19;
-static const int SCL_PIN = 22;
+static const int SCL_PIN = 18;
 static const int BATCH = 10;                 // samples per serial line
 static const int SAMPLE_RATE = 100;          // Hz; with sampleAverage=1 this is the FIFO rate
 static const unsigned long STALL_MS = 500;   // give up on a batch if the sensor goes quiet

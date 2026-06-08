@@ -7,7 +7,7 @@
  *
  * Board:  ESP32 dev board (Arduino IDE + ESP32 board package)
  * Sensor: MAX30205, I2C address 0x48 (A0/A1/A2 -> GND)
- * Wiring: VCC->3V3  GND->GND  SDA->GPIO19  SCL->GPIO22  (OS unconnected)
+ * Wiring: VCC->3V3  GND->GND  SDA->GPIO19  SCL->GPIO18  A0/A1/A2->GND  (OS unconnected)
  * Serial: 115200 baud
  *
  * Output (1 Hz):
@@ -24,7 +24,7 @@
 static const uint8_t MAX30205_ADDR = 0x48;
 static const uint8_t REG_TEMPERATURE = 0x00;
 static const int SDA_PIN = 19;
-static const int SCL_PIN = 22;
+static const int SCL_PIN = 18;
 
 // Optional calibration offset (degC). MAX30205 is factory-accurate to +-0.1 degC,
 // so this is normally 0.0; adjust only if you reference against a thermometer.

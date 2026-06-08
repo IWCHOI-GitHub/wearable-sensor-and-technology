@@ -22,12 +22,12 @@ MAX30205 (온도, I2C 0x48)      MAX30102 (PPG, I2C 0x57)      AD8232 (ECG, 아�
   VCC -> 3V3                     VIN -> 3V3                    3.3V   -> 3V3
   GND -> GND                     GND -> GND                    GND    -> GND
   SDA -> GPIO19                  SDA -> GPIO19                 OUTPUT -> GPIO34 (ADC1_CH6, input-only)
-  SCL -> GPIO22                  SCL -> GPIO22                 LO-    -> GPIO32
-  A0/A1/A2 -> GND (주소 0x48)    INT -> GPIO27                 LO+    -> GPIO33
+  SCL -> GPIO18                  SCL -> GPIO18                 LO-    -> GPIO33
+  A0/A1/A2 -> GND (주소 0x48)    INT -> GPIO21                 LO+    -> GPIO32
   OS  -> 미연결                  IRD/RD -> 미연결              SDN    -> 3V3 (항상 ON)
 ```
 
-- MAX30205·MAX30102는 **같은 I2C 버스(SDA19/SCL22)** 공유 — 주소가 달라(0x48/0x57) 충돌 없음.
+- MAX30205·MAX30102는 **같은 I2C 버스(SDA19/SCL18)** 공유 — 주소가 달라(0x48/0x57) 충돌 없음.
 - AD8232 OUTPUT은 ESP32 **ADC1**(GPIO34)에 연결 — Wi-Fi 켜져도 ADC1은 정상 동작 (ADC2는 Wi-Fi와 충돌하므로 회피).
 
 **작성 방식**: 각 센서마다 TDD로 서버 파서·신호처리(`serial_bridge.py`, `signal_processing.py`)를 먼저 확장하고(RED→GREEN) 펌웨어를 작성했다. PPG/ECG는 raw 샘플만 전송하고 HR/SpO2/R-peak는 서버에서 계산 → 합성 신호로 단위테스트 검증 완료 (HR 72bpm, SpO2 98.8% 등).
