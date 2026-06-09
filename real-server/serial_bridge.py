@@ -73,6 +73,25 @@ def _as_float_list(value):
         return None
 
 
+class LineAssembler:
+    """Reassemble newline-delimited lines from arbitrary byte chunks.
+
+    BLE notifications arrive in MTU-sized pieces that don't respect line
+    boundaries, so the bridge feeds raw chunks here and gets back complete
+    lines. Decoding is lenient (boot noise isn't valid UTF-8); parse_esp32_line
+    drops anything malformed downstream.
+    """
+
+    def __init__(self):
+        self._buf = ""
+
+    def feed(self, data: bytes):
+        self._buf += data.decode("utf-8", errors="replace")
+        parts = self._buf.split("\n")
+        self._buf = parts.pop()  # trailing element is the incomplete remainder
+        return [p.rstrip("\r") for p in parts]
+
+
 def disconnected_frame():
     """Status frame telling the dashboard the ESP32 link is down.
 

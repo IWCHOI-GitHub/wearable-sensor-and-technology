@@ -36,9 +36,10 @@ except Exception:
 
 STATIC_DIR = Path(__file__).parent / "static"
 PORT = int(os.environ.get("PORT", "8000"))
-SOURCE = os.environ.get("SOURCE", "serial").lower()      # serial | serial_sim
+SOURCE = os.environ.get("SOURCE", "serial").lower()      # serial | serial_sim | ble
 SERIAL_PORT = os.environ.get("SERIAL_PORT")              # override autodetect
 BAUD = int(os.environ.get("BAUD", "115200"))
+BLE_NAME = os.environ.get("BLE_NAME", "WearableWatch")   # ESP32 BLE advertised name
 HEARTBEAT_TIMEOUT_S = 3.0
 
 
@@ -104,8 +105,26 @@ def _reader_thread(loop: asyncio.AbstractEventLoop) -> None:
         print(f"[serial] reader stopped: {e}")
 
 
+async def _on_frame(frame: dict) -> None:
+    """Broadcast a frame and refresh the liveness state (used by the BLE path)."""
+    _state["last_frame"] = time.time()
+    _state["connected"] = True
+    await hub.broadcast(frame)
+
+
+async def _ble_runner() -> None:
+    """Run the BLE bridge with auto-reconnect (asyncio-native, no thread)."""
+    import ble_bridge
+    while True:
+        try:
+            await ble_bridge.stream_frames(_on_frame, device_name=BLE_NAME)
+        except Exception as e:
+            print(f"[ble] {e}")
+        await asyncio.sleep(3)  # retry / reconnect
+
+
 async def _watchdog() -> None:
-    """Flip the dashboard to 'disconnected' when heartbeats stop arriving."""
+    """Flip the dashboard to 'disconnected' when frames stop arriving."""
     while True:
         await asyncio.sleep(1.0)
         if _state["connected"] and (time.time() - _state["last_frame"]) > HEARTBEAT_TIMEOUT_S:
@@ -118,12 +137,19 @@ async def _watchdog() -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     loop = asyncio.get_running_loop()
-    threading.Thread(target=_reader_thread, args=(loop,), daemon=True).start()
+    ble_task = None
+    if SOURCE == "ble":
+        print(f" Source: BLE (central -> ESP32 '{BLE_NAME}')")
+        ble_task = asyncio.create_task(_ble_runner())
+    else:
+        threading.Thread(target=_reader_thread, args=(loop,), daemon=True).start()
     wd = asyncio.create_task(_watchdog())
     try:
         yield
     finally:
         wd.cancel()
+        if ble_task:
+            ble_task.cancel()
 
 
 app = FastAPI(title="Wearable Watch Real Server", lifespan=lifespan)

@@ -227,6 +227,37 @@ class TestFramesFromLines:
         assert list(sb.frames_from_lines([])) == []
 
 
+class TestLineAssembler:
+    """BLE notifications arrive in arbitrary byte chunks; lines must be
+    reassembled on '\\n' boundaries before parsing (same as the serial reader)."""
+
+    def test_single_complete_line(self):
+        la = sb.LineAssembler()
+        assert la.feed(b'{"type":"temp","value":36.5}\n') == ['{"type":"temp","value":36.5}']
+
+    def test_partial_then_completed(self):
+        la = sb.LineAssembler()
+        assert la.feed(b'{"type":"te') == []
+        assert la.feed(b'mp","value":36.5}\n') == ['{"type":"temp","value":36.5}']
+
+    def test_multiple_lines_in_one_chunk(self):
+        la = sb.LineAssembler()
+        assert la.feed(b'a\nb\nc\n') == ['a', 'b', 'c']
+
+    def test_remainder_held_across_chunks(self):
+        la = sb.LineAssembler()
+        assert la.feed(b'aaa\nbb') == ['aaa']
+        assert la.feed(b'b\n') == ['bbb']
+
+    def test_strips_trailing_carriage_return(self):
+        la = sb.LineAssembler()
+        assert la.feed(b'hello\r\n') == ['hello']
+
+    def test_no_newline_yields_nothing(self):
+        la = sb.LineAssembler()
+        assert la.feed(b'partial') == []
+
+
 class TestDisconnectedFrame:
     def test_disconnected_frame_reports_not_connected(self):
         frame = sb.disconnected_frame()
