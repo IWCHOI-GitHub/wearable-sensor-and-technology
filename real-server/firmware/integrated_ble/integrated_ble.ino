@@ -41,6 +41,11 @@ static const int SDA_PIN = 19, SCL_PIN = 18;
 static const int PIN_ECG = 34, PIN_LO_MINUS = 33, PIN_LO_PLUS = 32;
 static const uint8_t MAX30205_ADDR = 0x48, REG_TEMPERATURE = 0x00;
 
+// Electrode mode: 1 = 2-electrode (watch-style, no RL reference -> DC leads-off is
+// unreliable, so it's disabled and the channel is always sampled; expect a noisier
+// trace without right-leg drive). 0 = 3-electrode (RA/LA/RL).
+#define TWO_ELECTRODE 1
+
 // ---- timing ----
 static const int ECG_RATE = 240, ECG_BATCH = 24;
 static const unsigned long ECG_PERIOD_US = 1000000UL / ECG_RATE;
@@ -121,7 +126,11 @@ void loop() {
   // --- ECG @ 240 Hz ---
   if ((long)(nowUs - ecgNext) >= 0) {
     ecgNext += ECG_PERIOD_US;
+#if TWO_ELECTRODE
+    bool lo = false;   // 2-electrode (no RL ref): DC leads-off unreliable, always sample
+#else
     bool lo = (digitalRead(PIN_LO_PLUS) == HIGH || digitalRead(PIN_LO_MINUS) == HIGH);
+#endif
     if (lo) ecgLeadsOff = true;
     ecgBuf[ecgCount++] = lo ? 0 : analogRead(PIN_ECG);
     if (ecgCount >= ECG_BATCH) {

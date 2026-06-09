@@ -22,6 +22,11 @@ static const int PIN_ECG = 34;   // ADC1_CH6 (input-only)
 static const int PIN_LO_MINUS = 33;
 static const int PIN_LO_PLUS = 32;
 
+// Electrode mode: 1 = 2-electrode (watch-style, no RL reference -> DC leads-off is
+// unreliable, so it's disabled and the channel is always sampled; expect a noisier
+// trace without right-leg drive). 0 = 3-electrode (RA/LA/RL).
+#define TWO_ELECTRODE 1
+
 static const int SAMPLE_RATE = 240;
 static const int BATCH = 24;                       // samples per serial line
 static const unsigned long SAMPLE_US = 1000000UL / SAMPLE_RATE;  // ~4167 us
@@ -50,12 +55,16 @@ void loop() {
     while ((long)(micros() - next) < 0) { /* spin */ }
     next += SAMPLE_US;
 
+#if TWO_ELECTRODE
+    buf[i] = analogRead(PIN_ECG);   // 2-electrode: ignore DC leads-off, always sample
+#else
     if (digitalRead(PIN_LO_PLUS) == HIGH || digitalRead(PIN_LO_MINUS) == HIGH) {
       leadsOff = true;
       buf[i] = 0;
     } else {
       buf[i] = analogRead(PIN_ECG);
     }
+#endif
   }
 
   Serial.print("{\"type\":\"ecg\",\"raw\":[");
