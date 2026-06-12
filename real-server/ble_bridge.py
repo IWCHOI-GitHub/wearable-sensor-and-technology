@@ -22,7 +22,7 @@ NUS_SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
 NUS_TX_UUID = "6e400003-b5a3-f393-e0a9-e50e24dcca9e"  # ESP32 -> Mac (notify)
 
 
-async def stream_frames(on_frame, device_name=DEVICE_NAME, scan_timeout=15.0):
+async def stream_frames(on_frame, device_name=DEVICE_NAME, scan_timeout=15.0, recorder=None):
     """Connect to the ESP32 over BLE and call `await on_frame(frame)` per frame.
 
     Returns when the device disconnects; raises if it can't be found/connected
@@ -46,6 +46,8 @@ async def stream_frames(on_frame, device_name=DEVICE_NAME, scan_timeout=15.0):
         # Runs in the event loop; reassemble -> parse -> frames, enqueue for the
         # async consumer below. Garbage chunks are dropped by parse_esp32_line.
         for line in assembler.feed(bytes(data)):
+            if recorder is not None:
+                recorder.record(line)  # capture raw line verbatim
             event = sb.parse_esp32_line(line)
             if event is None:
                 continue

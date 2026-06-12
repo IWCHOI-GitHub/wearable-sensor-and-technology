@@ -141,7 +141,7 @@ def make_stream_processor():
     )
 
 
-def frames_from_lines(lines, processor=None):
+def frames_from_lines(lines, processor=None, recorder=None):
     """Run a stream of raw serial lines through parse -> StreamProcessor.
 
     Yields dashboard frames; silently drops garbage. `lines` is any iterable of
@@ -151,6 +151,8 @@ def frames_from_lines(lines, processor=None):
     """
     proc = processor if processor is not None else make_stream_processor()
     for line in lines:
+        if recorder is not None:
+            recorder.record(line)  # capture raw line verbatim (incl. boot noise)
         event = parse_esp32_line(line)
         if event is None:
             continue

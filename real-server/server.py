@@ -26,6 +26,7 @@ import qrcode
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 
+import recorder as rec_mod
 import serial_bridge as sb
 
 # UTF-8 stdout so the QR (unicode half-blocks) prints on Windows cp949 terminals.
@@ -74,6 +75,7 @@ class Hub:
 
 hub = Hub()
 _state = {"last_frame": 0.0, "connected": False}
+_REC = None  # raw-data recorder (set in lifespan from env RECORD)
 
 
 # ---------- data source ----------
@@ -97,7 +99,7 @@ def _reader_thread(loop: asyncio.AbstractEventLoop) -> None:
     """Blocking read loop (serial is synchronous) → schedule broadcasts on the loop."""
     try:
         lines = _line_source()
-        for frame in sb.frames_from_lines(lines):
+        for frame in sb.frames_from_lines(lines, recorder=_REC):
             _state["last_frame"] = time.time()
             _state["connected"] = True
             asyncio.run_coroutine_threadsafe(hub.broadcast(frame), loop)
@@ -117,7 +119,7 @@ async def _ble_runner() -> None:
     import ble_bridge
     while True:
         try:
-            await ble_bridge.stream_frames(_on_frame, device_name=BLE_NAME)
+            await ble_bridge.stream_frames(_on_frame, device_name=BLE_NAME, recorder=_REC)
         except Exception as e:
             print(f"[ble] {e}")
         await asyncio.sleep(3)  # retry / reconnect
@@ -136,7 +138,11 @@ async def _watchdog() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    global _REC
     loop = asyncio.get_running_loop()
+    _REC = rec_mod.make_recorder()
+    if _REC is not None:
+        print(f" Recording raw data -> {_REC.path}")
     ble_task = None
     if SOURCE == "ble":
         print(f" Source: BLE (central -> ESP32 '{BLE_NAME}')")
@@ -150,6 +156,9 @@ async def lifespan(_: FastAPI):
         wd.cancel()
         if ble_task:
             ble_task.cancel()
+        if _REC is not None:
+            print(f" Recorded {_REC.count} lines -> {_REC.path}")
+            _REC.close()
 
 
 app = FastAPI(title="Wearable Watch Real Server", lifespan=lifespan)

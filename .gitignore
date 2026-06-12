@@ -30,6 +30,9 @@ build/
 *.elf
 *.hex
 
+# --- Recorded sensor sessions (raw data captures) ---
+recordings/
+
 # --- Media / course materials (NEVER commit recordings or lecture PDFs) ---
 *.m4a
 *.mp3
