@@ -285,7 +285,7 @@
   </div>
 
   <div class="controls">
-    <small>ESP32 BLE simulation</small>
+    <small>연결 테스트</small>
     <button id="disconnectBtn">Inject Disconnect (4s)</button>
   </div>
 
@@ -448,6 +448,7 @@ const spo2Val     = document.getElementById('spo2Val');
 const tempVal     = document.getElementById('tempVal');
 const batteryPct  = document.getElementById('batteryPct');
 const batteryFill = document.getElementById('batteryFill');
+const batteryBox  = document.querySelector('.battery');
 const disconnectBtn = document.getElementById('disconnectBtn');
 const themeSelect = document.getElementById('themeSelect');
 
@@ -475,30 +476,39 @@ function applyStatus(s) {
   if (s.connected) {
     dot.classList.add('on');
     statusTitle.textContent = 'ESP32 Connected';
-    statusSub.textContent = `RSSI ${s.rssi} dBm  ·  BLE link active`;
-    // bars 1-4 by RSSI strength
-    const r = s.rssi;
-    let level = 1;
-    if (r >= -50) level = 4;
-    else if (r >= -60) level = 3;
-    else if (r >= -70) level = 2;
-    rssiBars.className = 'bars b' + level;
+    if (s.rssi != null) {
+      statusSub.textContent = `RSSI ${s.rssi} dBm  ·  live`;
+      const r = s.rssi;
+      let level = 1;
+      if (r >= -50) level = 4;
+      else if (r >= -60) level = 3;
+      else if (r >= -70) level = 2;
+      rssiBars.className = 'bars b' + level;
+      rssiBars.style.display = '';
+    } else {
+      statusSub.textContent = 'live';        // RSSI not reported over BLE — hide it
+      rssiBars.style.display = 'none';
+    }
     document.querySelectorAll('.panel-value').forEach(el => el.classList.remove('stale'));
   } else {
     dot.classList.remove('on');
     statusTitle.textContent = 'ESP32 Disconnected';
-    statusSub.textContent = 'No BLE link  ·  awaiting reconnection';
+    statusSub.textContent = 'awaiting reconnection';
     rssiBars.className = 'bars';
+    rssiBars.style.display = 'none';
     document.querySelectorAll('.panel-value').forEach(el => el.classList.add('stale'));
   }
   if (s.hr != null) hrVal.textContent = s.hr;
   if (s.spo2 != null) spo2Val.textContent = s.spo2;
   if (s.temp != null) tempVal.textContent = s.temp.toFixed(2);
   if (s.battery != null) {
+    if (batteryBox) batteryBox.style.display = '';
     batteryPct.textContent = Math.round(s.battery) + '%';
     batteryFill.style.width = s.battery + '%';
     batteryFill.classList.toggle('low', s.battery < 30);
     batteryFill.classList.toggle('crit', s.battery < 18);
+  } else if (batteryBox) {
+    batteryBox.style.display = 'none';   // hide battery widget when not reported
   }
   if (s.temp != null) tempPlot.push([s.temp]);
 }
