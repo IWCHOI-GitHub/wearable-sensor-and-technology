@@ -153,6 +153,67 @@ def estimate_hr_bpm(samples, sample_rate_hz, min_bpm=40, max_bpm=200):
     return round(bpm, 1)
 
 
+def _bandpass(samples, fs, lo_hz, hi_hz):
+    """Cascade high-pass(lo) -> low-pass(hi) over the samples (stateful, one pass)."""
+    hp = _highpass(fs, lo_hz)
+    lp = _lowpass(fs, hi_hz)
+    return [lp.process(hp.process(x)) for x in samples]
+
+
+def estimate_hr_ecg(samples, fs, min_bpm=30, max_bpm=220):
+    """Heart rate from ECG via a Pan-Tompkins-style QRS detector.
+
+    QRS band-pass (5-15 Hz) -> derivative -> square -> moving-window integration
+    -> peak detect with a refractory period. This isolates the sharp QRS complex
+    and ignores T-waves/baseline that fool a plain amplitude peak detector.
+    """
+    if len(samples) < 2 * fs:               # need a beat or two beyond filter warmup
+        return None
+    band = _bandpass(samples, fs, 5.0, 15.0)
+    deriv = [0.0] + [band[i] - band[i - 1] for i in range(1, len(band))]
+    squared = [d * d for d in deriv]
+
+    win = max(1, int(0.15 * fs))            # ~150 ms QRS integration window
+    integ = []
+    acc = 0.0
+    q = deque()
+    for v in squared:
+        q.append(v)
+        acc += v
+        if len(q) > win:
+            acc -= q.popleft()
+        integ.append(acc / len(q))
+
+    integ = integ[int(0.5 * fs):]           # drop filter warmup spike (skews threshold)
+    refractory = max(1, int(fs * 60 / max_bpm))  # min spacing between R-peaks
+    peaks = _detect_peaks(integ, refractory)
+    if len(peaks) < 2:
+        return None
+    intervals = sorted(peaks[i + 1] - peaks[i] for i in range(len(peaks) - 1))
+    median = intervals[len(intervals) // 2]
+    if median <= 0:
+        return None
+    bpm = 60.0 * fs / median
+    if bpm < min_bpm or bpm > max_bpm:
+        return None
+    return round(bpm, 1)
+
+
+def estimate_hr_ppg(samples, fs, min_bpm=30, max_bpm=220):
+    """Heart rate from PPG via a pulse-band filter (0.5-4 Hz) + peak detection.
+
+    The band-pass removes DC drift and the dicrotic notch (a secondary per-beat
+    bump that makes a raw peak detector report ~2x), leaving one peak per beat.
+    """
+    if len(samples) < 3 * fs:
+        return None
+    # 0.5-3 Hz pulse band: removes DC drift and suppresses the dicrotic-notch
+    # harmonic that otherwise gets counted as a second beat (caps HR ~180 bpm).
+    band = _bandpass(samples, fs, 0.5, 3.0)
+    band = band[2 * fs:]  # the 0.5Hz high-pass settles slowly; drop ~2s of warmup
+    return estimate_hr_bpm(band, fs, min_bpm=min_bpm, max_bpm=max_bpm)
+
+
 def _ac_dc(samples):
     """(peak-to-peak AC, mean DC) of a sample window."""
     dc = sum(samples) / len(samples)

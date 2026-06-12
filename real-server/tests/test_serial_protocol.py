@@ -92,20 +92,17 @@ class TestStreamProcessorPpg:
         assert len(waves) == 1
         assert waves[0]["ppg"] == [1.0, 2.0]
 
-    def test_ppg_stream_eventually_reports_hr_and_spo2(self):
+    def test_ppg_stream_reports_spo2(self):
+        # PPG supplies SpO2 (HR now comes from ECG, so PPG status carries no hr).
         proc = sb.StreamProcessor(ppg_sr=100)
-        fs, freq = 100, 1.25  # 75 bpm
-        last_hr, last_spo2 = None, None
+        fs, freq = 100, 1.25
+        last_spo2 = None
         for start in range(0, 600, 10):
             ir = [50000 + 400 * math.sin(2 * math.pi * freq * (start + i) / fs) for i in range(10)]
             red = [40000 + 150 * math.sin(2 * math.pi * freq * (start + i) / fs) for i in range(10)]
             for frame in proc.handle({"kind": "ppg", "ir": ir, "red": red}):
-                if frame["type"] == "status":
-                    if frame["status"]["hr"] is not None:
-                        last_hr = frame["status"]["hr"]
-                    if frame["status"]["spo2"] is not None:
-                        last_spo2 = frame["status"]["spo2"]
-        assert last_hr is not None and 72 <= last_hr <= 78
+                if frame["type"] == "status" and frame["status"]["spo2"] is not None:
+                    last_spo2 = frame["status"]["spo2"]
         assert last_spo2 is not None and 70 <= last_spo2 <= 100
 
 

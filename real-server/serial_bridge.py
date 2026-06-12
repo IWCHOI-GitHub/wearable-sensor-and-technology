@@ -299,12 +299,13 @@ class StreamProcessor:
         # Optional HR smoothing/throttle (off by default in the class so existing
         # tests see raw per-batch HR; enabled at runtime via HR_SMOOTH_SEC). The
         # displayed HR becomes a median over a window, emitted once per update_sec.
+        # HR comes from ECG (gold standard, Pan-Tompkins); PPG supplies SpO2.
+        # Both are median-smoothed + throttled when enabled.
         if hr_smooth_sec and hr_smooth_sec > 0:
-            self._ppg_hr = sp.HrMonitor(hr_smooth_sec, hr_update_sec)
             self._ecg_hr = sp.HrMonitor(hr_smooth_sec, hr_update_sec)
+            self._ppg_spo2 = sp.HrMonitor(hr_smooth_sec, hr_update_sec)
         else:
-            self._ppg_hr = self._ecg_hr = None
-        self._last_spo2 = None
+            self._ecg_hr = self._ppg_spo2 = None
 
     def handle(self, event):
         """Return a list of frames (0, 1 or 2) for one parsed event."""
@@ -318,18 +319,16 @@ class StreamProcessor:
             self.ppg_ir.extend(event["ir"])
             self.ppg_red.extend(event["red"])
             frames = [{"type": "wave", "ppg": event["ir"]}]
-            hr = sp.estimate_hr_bpm(list(self.ppg_ir), self.ppg_sr)
             spo2 = sp.compute_spo2(list(self.ppg_ir), list(self.ppg_red))
-            if self._ppg_hr is not None:
-                self._ppg_hr.update(hr, len(event["ir"]) / self.ppg_sr)
-                if spo2 is not None:
-                    self._last_spo2 = spo2
-                if self._ppg_hr.due():
-                    shr = self._ppg_hr.emit()
-                    if shr is not None or self._last_spo2 is not None:
-                        frames.append(_status_frame(hr=shr, spo2=self._last_spo2))
-            elif hr is not None or spo2 is not None:
-                frames.append(_status_frame(hr=hr, spo2=spo2))
+            # PPG -> SpO2 only (HR is taken from ECG). Smooth/throttle when enabled.
+            if self._ppg_spo2 is not None:
+                self._ppg_spo2.update(spo2, len(event["ir"]) / self.ppg_sr)
+                if self._ppg_spo2.due():
+                    sv = self._ppg_spo2.emit()
+                    if sv is not None:
+                        frames.append(_status_frame(spo2=sv))
+            elif spo2 is not None:
+                frames.append(_status_frame(spo2=spo2))
             return frames
 
         if kind == "ecg":
@@ -343,7 +342,7 @@ class StreamProcessor:
                 raw = self._ecg_filter.process_batch(raw)  # clean before display + HR
             self.ecg.extend(raw)
             frames = [{"type": "wave", "ecg": raw}]
-            hr = sp.estimate_hr_bpm(list(self.ecg), self.ecg_sr)
+            hr = sp.estimate_hr_ecg(list(self.ecg), self.ecg_sr)  # Pan-Tompkins QRS
             if self._ecg_hr is not None:
                 self._ecg_hr.update(hr, len(raw) / self.ecg_sr)
                 if self._ecg_hr.due():

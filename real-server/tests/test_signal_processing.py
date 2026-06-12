@@ -65,6 +65,49 @@ def _p2p(xs):
     return max(xs) - min(xs)
 
 
+class TestEstimateHrEcg:
+    """Pan-Tompkins-style QRS detector: must ignore T-waves (which the simple
+    peak detector double-counts) and recover the true rate."""
+
+    def test_recovers_72_bpm_with_t_waves_and_mains(self):
+        fs, bpm = 240, 72
+        period = int(fs * 60 / bpm)  # 200
+        raw = []
+        for i in range(fs * 8):
+            ph = i % period
+            d = min(ph, period - ph)
+            qrs = math.exp(-(d * d) / (2 * 2.0 * 2.0))            # sharp R
+            dt = ph - int(0.33 * fs)
+            twave = 0.45 * math.exp(-(dt * dt) / (2 * 9.0 * 9.0))  # broad T (would fool simple detector)
+            mains = 0.2 * math.sin(2 * math.pi * 60.0 * i / fs)
+            raw.append(1.0 + qrs + twave + mains)
+        hr = sp.estimate_hr_ecg(raw, fs)
+        assert hr is not None and 69 <= hr <= 75
+
+    def test_too_short_returns_none(self):
+        assert sp.estimate_hr_ecg([0.0] * 100, 240) is None
+
+
+class TestEstimateHrPpg:
+    """PPG HR via a pulse-band filter: must ignore the dicrotic notch (secondary
+    bump) that makes the raw peak detector report ~2x."""
+
+    def test_recovers_72_bpm_despite_dicrotic_notch(self):
+        fs, bpm = 100, 72
+        period = int(fs * 60 / bpm)
+        raw = []
+        for i in range(fs * 8):
+            ph = (i % period) / period
+            main = math.exp(-((ph - 0.15) ** 2) / (2 * 0.05 ** 2))
+            dicrotic = 0.5 * math.exp(-((ph - 0.45) ** 2) / (2 * 0.06 ** 2))
+            raw.append(50000 + 800 * (main + dicrotic) + 40 * math.sin(2 * math.pi * 6 * i / fs))
+        hr = sp.estimate_hr_ppg(raw, fs)
+        assert hr is not None and 69 <= hr <= 75
+
+    def test_too_short_returns_none(self):
+        assert sp.estimate_hr_ppg([0.0] * 50, 100) is None
+
+
 class TestHrMonitor:
     """Smooths per-batch HR (median over a window) + throttles emission.
     Time is fed as sample-seconds (dt) so it's deterministic without a clock."""
