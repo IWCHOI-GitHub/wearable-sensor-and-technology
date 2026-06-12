@@ -6,6 +6,44 @@ brief asks only for plausible pulse rate / SpO2 — so the methods are simple an
 robust rather than clinical.
 """
 import math
+from collections import deque
+
+
+class HrMonitor:
+    """Stabilises a per-batch HR stream for display: keeps a time-windowed
+    history and reports its MEDIAN (rejects occasional T-wave/noise double-counts),
+    and throttles output to once per `update_sec`. Time advances via the `dt`
+    (sample-seconds) passed to update(), so it's deterministic and clock-free."""
+
+    def __init__(self, smooth_sec=5.0, update_sec=1.0):
+        self.smooth_sec = float(smooth_sec)
+        self.update_sec = float(update_sec)
+        self._hist = deque()  # (t, hr)
+        self._t = 0.0
+        self._last_emit = None
+
+    def update(self, hr, dt):
+        self._t += dt
+        if hr is not None:
+            self._hist.append((self._t, hr))
+        cutoff = self._t - self.smooth_sec
+        while self._hist and self._hist[0][0] < cutoff:
+            self._hist.popleft()
+
+    def due(self):
+        if not self._hist:
+            return False
+        return self._last_emit is None or (self._t - self._last_emit) >= self.update_sec
+
+    def value(self):
+        vals = sorted(h for _, h in self._hist)
+        if not vals:
+            return None
+        return vals[len(vals) // 2]
+
+    def emit(self):
+        self._last_emit = self._t
+        return self.value()
 
 
 class _Biquad:

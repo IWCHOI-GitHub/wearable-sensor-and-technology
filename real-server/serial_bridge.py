@@ -124,6 +124,11 @@ def make_stream_processor():
       ECG_LP_HZ     40      low-pass cutoff — LOWER = stronger high-freq removal
       ECG_HP_HZ     0.5     high-pass cutoff — HIGHER = more baseline removal
       ECG_NOTCH_Q   30      notch sharpness — LOWER = wider mains rejection
+
+    HR display stabilisation (on by default — median smoothing + throttle):
+      HR_SMOOTH_SEC 5       median window for HR (rejects T-wave/noise outliers);
+                            0 disables (raw per-batch HR)
+      HR_UPDATE_SEC 1       how often the HR number is updated (seconds)
     """
     return StreamProcessor(
         ecg_filter=_env_truthy("ECG_FILTER", False),
@@ -131,6 +136,8 @@ def make_stream_processor():
         lp_hz=_env_float("ECG_LP_HZ", 40.0),
         hp_hz=_env_float("ECG_HP_HZ", 0.5),
         notch_q=_env_float("ECG_NOTCH_Q", 30.0),
+        hr_smooth_sec=_env_float("HR_SMOOTH_SEC", 5.0),
+        hr_update_sec=_env_float("HR_UPDATE_SEC", 1.0),
     )
 
 
@@ -273,7 +280,8 @@ class StreamProcessor:
     """
 
     def __init__(self, ppg_sr=100, ecg_sr=240, buffer_seconds=5,
-                 ecg_filter=False, notch_hz=60.0, hp_hz=0.5, lp_hz=40.0, notch_q=30.0):
+                 ecg_filter=False, notch_hz=60.0, hp_hz=0.5, lp_hz=40.0, notch_q=30.0,
+                 hr_smooth_sec=0.0, hr_update_sec=1.0):
         self.ppg_sr = ppg_sr
         self.ecg_sr = ecg_sr
         self.ppg_ir = deque(maxlen=ppg_sr * buffer_seconds)
@@ -286,6 +294,15 @@ class StreamProcessor:
             sp.EcgFilter(ecg_sr, notch_hz, hp_hz=hp_hz, lp_hz=lp_hz, notch_q=notch_q)
             if ecg_filter else None
         )
+        # Optional HR smoothing/throttle (off by default in the class so existing
+        # tests see raw per-batch HR; enabled at runtime via HR_SMOOTH_SEC). The
+        # displayed HR becomes a median over a window, emitted once per update_sec.
+        if hr_smooth_sec and hr_smooth_sec > 0:
+            self._ppg_hr = sp.HrMonitor(hr_smooth_sec, hr_update_sec)
+            self._ecg_hr = sp.HrMonitor(hr_smooth_sec, hr_update_sec)
+        else:
+            self._ppg_hr = self._ecg_hr = None
+        self._last_spo2 = None
 
     def handle(self, event):
         """Return a list of frames (0, 1 or 2) for one parsed event."""
@@ -301,7 +318,15 @@ class StreamProcessor:
             frames = [{"type": "wave", "ppg": event["ir"]}]
             hr = sp.estimate_hr_bpm(list(self.ppg_ir), self.ppg_sr)
             spo2 = sp.compute_spo2(list(self.ppg_ir), list(self.ppg_red))
-            if hr is not None or spo2 is not None:
+            if self._ppg_hr is not None:
+                self._ppg_hr.update(hr, len(event["ir"]) / self.ppg_sr)
+                if spo2 is not None:
+                    self._last_spo2 = spo2
+                if self._ppg_hr.due():
+                    shr = self._ppg_hr.emit()
+                    if shr is not None or self._last_spo2 is not None:
+                        frames.append(_status_frame(hr=shr, spo2=self._last_spo2))
+            elif hr is not None or spo2 is not None:
                 frames.append(_status_frame(hr=hr, spo2=spo2))
             return frames
 
@@ -317,7 +342,13 @@ class StreamProcessor:
             self.ecg.extend(raw)
             frames = [{"type": "wave", "ecg": raw}]
             hr = sp.estimate_hr_bpm(list(self.ecg), self.ecg_sr)
-            if hr is not None:
+            if self._ecg_hr is not None:
+                self._ecg_hr.update(hr, len(raw) / self.ecg_sr)
+                if self._ecg_hr.due():
+                    shr = self._ecg_hr.emit()
+                    if shr is not None:
+                        frames.append(_status_frame(hr=shr))
+            elif hr is not None:
                 frames.append(_status_frame(hr=hr))
             return frames
 

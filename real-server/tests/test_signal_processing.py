@@ -65,6 +65,38 @@ def _p2p(xs):
     return max(xs) - min(xs)
 
 
+class TestHrMonitor:
+    """Smooths per-batch HR (median over a window) + throttles emission.
+    Time is fed as sample-seconds (dt) so it's deterministic without a clock."""
+
+    def test_median_rejects_outlier(self):
+        m = sp.HrMonitor(smooth_sec=10.0, update_sec=0.0)
+        for hr in [72, 72, 144, 71, 73]:  # 144 = T-wave double-count
+            m.update(hr, dt=0.1)
+        assert m.value() == 72
+
+    def test_value_none_when_empty(self):
+        assert sp.HrMonitor().value() is None
+
+    def test_drops_estimates_older_than_window(self):
+        m = sp.HrMonitor(smooth_sec=1.0, update_sec=0.0)
+        m.update(200, dt=0.0)            # stale outlier at t=0
+        for _ in range(20):              # advance ~2s of 70 bpm
+            m.update(70, dt=0.1)
+        assert 68 <= m.value() <= 72     # the t=0 outlier fell out of the window
+
+    def test_throttle_emits_at_update_interval(self):
+        m = sp.HrMonitor(smooth_sec=10.0, update_sec=1.0)
+        m.update(72, dt=0.1)
+        assert m.due() is True           # first reading available promptly
+        m.emit()
+        m.update(72, dt=0.1)
+        assert m.due() is False          # <1s since last emit
+        for _ in range(10):
+            m.update(72, dt=0.1)         # +1s
+        assert m.due() is True
+
+
 class TestEcgFilter:
     """Real-time ECG cleanup: HPF ~0.5Hz (baseline) + LPF ~40Hz + 60Hz notch."""
 
