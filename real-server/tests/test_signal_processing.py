@@ -117,6 +117,17 @@ class TestEcgFilter:
         hr = sp.estimate_hr_bpm(filtered[fs:], sample_rate_hz=fs)  # skip warmup
         assert hr is not None and 66 <= hr <= 78
 
+    def test_lower_lowpass_filters_more_strongly(self):
+        # The lp_hz knob must actually change strength: a 20 Hz cutoff should
+        # attenuate a 35 Hz component more than the default 40 Hz cutoff.
+        fs = 240
+        x = sine(35.0, fs=fs, seconds=2.0, amp=1.0)
+        default = sp.EcgFilter(sample_rate_hz=fs, lp_hz=40.0)
+        strong = sp.EcgFilter(sample_rate_hz=fs, lp_hz=20.0)
+        yd = default.process_batch(x)[fs:]
+        ys = strong.process_batch(x)[fs:]
+        assert _p2p(ys) < _p2p(yd)
+
     def test_process_batch_matches_process(self):
         fs = 240
         x = sine(1.2, fs=fs, seconds=1.0, amp=1.0)

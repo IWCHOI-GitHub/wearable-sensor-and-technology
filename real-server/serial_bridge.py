@@ -108,15 +108,30 @@ def _env_truthy(name, default=False):
     return v.strip().lower() not in ("0", "off", "false", "no", "")
 
 
-def make_stream_processor():
-    """Build a StreamProcessor configured from env vars (the runtime 'hooks'):
-    ECG_FILTER (default off) toggles ECG bandpass+notch cleanup;
-    ECG_NOTCH_HZ (default 60, Korea mains) sets the notch frequency."""
+def _env_float(name, default):
     try:
-        notch = float(os.environ.get("ECG_NOTCH_HZ", "60"))
-    except ValueError:
-        notch = 60.0
-    return StreamProcessor(ecg_filter=_env_truthy("ECG_FILTER", False), notch_hz=notch)
+        return float(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def make_stream_processor():
+    """Build a StreamProcessor configured from env vars (the runtime 'hooks').
+
+    ECG filter (all optional; only used when ECG_FILTER is on):
+      ECG_FILTER    on/off  toggle ECG cleanup (default off)
+      ECG_NOTCH_HZ  60      mains notch frequency (Korea 60, EU 50)
+      ECG_LP_HZ     40      low-pass cutoff — LOWER = stronger high-freq removal
+      ECG_HP_HZ     0.5     high-pass cutoff — HIGHER = more baseline removal
+      ECG_NOTCH_Q   30      notch sharpness — LOWER = wider mains rejection
+    """
+    return StreamProcessor(
+        ecg_filter=_env_truthy("ECG_FILTER", False),
+        notch_hz=_env_float("ECG_NOTCH_HZ", 60.0),
+        lp_hz=_env_float("ECG_LP_HZ", 40.0),
+        hp_hz=_env_float("ECG_HP_HZ", 0.5),
+        notch_q=_env_float("ECG_NOTCH_Q", 30.0),
+    )
 
 
 def frames_from_lines(lines, processor=None):
@@ -258,7 +273,7 @@ class StreamProcessor:
     """
 
     def __init__(self, ppg_sr=100, ecg_sr=240, buffer_seconds=5,
-                 ecg_filter=False, notch_hz=60.0):
+                 ecg_filter=False, notch_hz=60.0, hp_hz=0.5, lp_hz=40.0, notch_q=30.0):
         self.ppg_sr = ppg_sr
         self.ecg_sr = ecg_sr
         self.ppg_ir = deque(maxlen=ppg_sr * buffer_seconds)
@@ -266,7 +281,11 @@ class StreamProcessor:
         self.ecg = deque(maxlen=ecg_sr * buffer_seconds)
         # Optional ECG cleanup (off by default so the clean synthetic sim and the
         # unit tests are unchanged; enabled at runtime via the ECG_FILTER env).
-        self._ecg_filter = sp.EcgFilter(ecg_sr, notch_hz) if ecg_filter else None
+        # Strength tunable via hp_hz / lp_hz / notch_q (see make_stream_processor).
+        self._ecg_filter = (
+            sp.EcgFilter(ecg_sr, notch_hz, hp_hz=hp_hz, lp_hz=lp_hz, notch_q=notch_q)
+            if ecg_filter else None
+        )
 
     def handle(self, event):
         """Return a list of frames (0, 1 or 2) for one parsed event."""
