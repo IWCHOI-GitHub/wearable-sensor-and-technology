@@ -59,3 +59,69 @@ class TestComputeSpo2:
 
     def test_empty_returns_none(self):
         assert sp.compute_spo2([], []) is None
+
+
+def _p2p(xs):
+    return max(xs) - min(xs)
+
+
+class TestEcgFilter:
+    """Real-time ECG cleanup: HPF ~0.5Hz (baseline) + LPF ~40Hz + 60Hz notch."""
+
+    def test_attenuates_60hz_mains(self):
+        fs = 240
+        f = sp.EcgFilter(sample_rate_hz=fs, notch_hz=60.0)
+        x = sine(60.0, fs=fs, seconds=2.0, amp=1.0)
+        y = [f.process(v) for v in x]
+        tail = y[fs:]  # after warmup (>=1s)
+        # 60 Hz should be strongly suppressed by the notch.
+        assert _p2p(tail) < 0.3 * _p2p(x)
+
+    def test_passes_heart_rate_band(self):
+        fs = 240
+        f = sp.EcgFilter(sample_rate_hz=fs, notch_hz=60.0)
+        x = sine(1.2, fs=fs, seconds=4.0, amp=1.0)  # ~72 bpm, in-band
+        y = [f.process(v) for v in x]
+        tail = y[fs:]
+        assert _p2p(tail) > 0.5 * _p2p(x)  # mostly preserved
+
+    def test_removes_dc_offset(self):
+        fs = 240
+        f = sp.EcgFilter(sample_rate_hz=fs, notch_hz=60.0)
+        x = sine(1.2, fs=fs, seconds=4.0, dc=2000.0, amp=50.0)
+        y = f.process_batch(x)
+        tail = y[2 * fs:]  # after ~2s the 0.5Hz high-pass transient has settled
+        assert abs(sum(tail) / len(tail)) < 20.0  # DC (2000) removed
+
+    def test_output_is_finite(self):
+        fs = 240
+        f = sp.EcgFilter(sample_rate_hz=fs, notch_hz=60.0)
+        for v in sine(1.2, fs=fs, seconds=2.0, dc=1500.0, amp=80.0):
+            y = f.process(v)
+            assert math.isfinite(y)
+
+    def test_hr_recovered_from_noisy_ecg_after_filter(self):
+        fs = 240
+        bpm = 72
+        period = int(fs * 60 / bpm)  # 200 samples
+        # realistic narrow QRS (Gaussian, not a 1-sample impulse) + 60Hz mains + DC
+        raw = []
+        for i in range(fs * 6):
+            phase = i % period
+            d = min(phase, period - phase)  # samples to nearest beat
+            qrs = math.exp(-(d * d) / (2 * 3.0 * 3.0))
+            mains = 0.4 * math.sin(2 * math.pi * 60.0 * i / fs)
+            raw.append(2000.0 + qrs + mains)
+        f = sp.EcgFilter(sample_rate_hz=fs, notch_hz=60.0)
+        filtered = f.process_batch(raw)
+        hr = sp.estimate_hr_bpm(filtered[fs:], sample_rate_hz=fs)  # skip warmup
+        assert hr is not None and 66 <= hr <= 78
+
+    def test_process_batch_matches_process(self):
+        fs = 240
+        x = sine(1.2, fs=fs, seconds=1.0, amp=1.0)
+        a = sp.EcgFilter(sample_rate_hz=fs)
+        b = sp.EcgFilter(sample_rate_hz=fs)
+        seq = [a.process(v) for v in x]
+        batch = b.process_batch(x)
+        assert seq == batch

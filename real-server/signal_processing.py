@@ -5,6 +5,70 @@ with synthetic signals (no hardware). Accuracy is not the project goal — the
 brief asks only for plausible pulse rate / SpO2 — so the methods are simple and
 robust rather than clinical.
 """
+import math
+
+
+class _Biquad:
+    """Single biquad IIR section (RBJ cookbook), Direct Form I, pure Python."""
+
+    def __init__(self, b0, b1, b2, a0, a1, a2):
+        self.b0 = b0 / a0
+        self.b1 = b1 / a0
+        self.b2 = b2 / a0
+        self.a1 = a1 / a0
+        self.a2 = a2 / a0
+        self.x1 = self.x2 = self.y1 = self.y2 = 0.0
+
+    def process(self, x):
+        y = (self.b0 * x + self.b1 * self.x1 + self.b2 * self.x2
+             - self.a1 * self.y1 - self.a2 * self.y2)
+        self.x2, self.x1 = self.x1, x
+        self.y2, self.y1 = self.y1, y
+        return y
+
+
+def _highpass(fs, f0, q=0.707):
+    w0 = 2 * math.pi * f0 / fs
+    c, s = math.cos(w0), math.sin(w0)
+    alpha = s / (2 * q)
+    return _Biquad((1 + c) / 2, -(1 + c), (1 + c) / 2, 1 + alpha, -2 * c, 1 - alpha)
+
+
+def _lowpass(fs, f0, q=0.707):
+    w0 = 2 * math.pi * f0 / fs
+    c, s = math.cos(w0), math.sin(w0)
+    alpha = s / (2 * q)
+    return _Biquad((1 - c) / 2, 1 - c, (1 - c) / 2, 1 + alpha, -2 * c, 1 - alpha)
+
+
+def _notch(fs, f0, q=30.0):
+    w0 = 2 * math.pi * f0 / fs
+    c, s = math.cos(w0), math.sin(w0)
+    alpha = s / (2 * q)
+    return _Biquad(1.0, -2 * c, 1.0, 1 + alpha, -2 * c, 1 - alpha)
+
+
+class EcgFilter:
+    """Real-time ECG cleanup: cascaded biquads — high-pass (baseline wander),
+    low-pass (muscle/high-freq noise), and a mains notch (50/60 Hz). Stateful
+    across samples; pure Python (no numpy/scipy)."""
+
+    def __init__(self, sample_rate_hz=240, notch_hz=60.0,
+                 hp_hz=0.5, lp_hz=40.0, notch_q=30.0):
+        self._sections = [
+            _highpass(sample_rate_hz, hp_hz),
+            _lowpass(sample_rate_hz, lp_hz),
+            _notch(sample_rate_hz, notch_hz, notch_q),
+        ]
+
+    def process(self, x):
+        y = float(x)
+        for sec in self._sections:
+            y = sec.process(y)
+        return y
+
+    def process_batch(self, samples):
+        return [self.process(v) for v in samples]
 
 
 def _detect_peaks(samples, min_distance):

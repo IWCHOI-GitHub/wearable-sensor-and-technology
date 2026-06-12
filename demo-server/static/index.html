@@ -6,7 +6,16 @@
 <meta name="theme-color" content="#0b0f14">
 <title>Wearable Watch Demo</title>
 <style>
-  :root {
+  /* ===== Theme variable sets =====
+     Each theme defines a cohesive palette: backgrounds, panels, text, grid,
+     and the three trace colors (--ecg / --ppg / --temp). The JS THEME_TRACES
+     map mirrors the trace + canvas/grid colors so the Canvas plots recolor too.
+     Switched at runtime via the [data-theme] attribute on <html>. */
+
+  /* clinical (DEFAULT) — dark patient-monitor: black bg, neon traces, thin grid,
+     monospace tabular numerals. */
+  :root,
+  :root[data-theme="clinical"] {
     --bg: #0b0f14;
     --panel: #121821;
     --panel-2: #19212c;
@@ -19,18 +28,88 @@
     --ecg: #ff5b7c;
     --ppg: #5cd0ff;
     --temp: #ffce5b;
+
+    --radius: 14px;
+    --panel-radius: 14px;
+    --canvas-radius: 8px;
+    --heading-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans KR", system-ui, sans-serif;
+    --num-font: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+    --value-size: 22px;
+    --value-glow: none;
+    --grid-rgba: rgba(255,255,255,0.05);
+    --canvas-bg: #19212c;
+    --panel-shadow: none;
   }
+
+  /* watch — dark, big rounded cards, large soft-glow vitals, minimal grid,
+     friendly sans-serif (Apple/Galaxy-watch feel). */
+  :root[data-theme="watch"] {
+    --bg: #07080c;
+    --panel: #16181f;
+    --panel-2: #1d2028;
+    --line: #262a33;
+    --text: #f4f6fb;
+    --muted: #9aa3b2;
+    --ok: #4be38a;
+    --warn: #ffcc4d;
+    --bad: #ff6b6b;
+    --ecg: #ff7a98;
+    --ppg: #62e0ff;
+    --temp: #ffd166;
+
+    --radius: 26px;
+    --panel-radius: 28px;
+    --canvas-radius: 20px;
+    --heading-font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", "Noto Sans KR", system-ui, sans-serif;
+    --num-font: var(--heading-font);
+    --value-size: 30px;
+    --value-glow: 0 0 18px currentColor;
+    --grid-rgba: rgba(255,255,255,0.025);
+    --canvas-bg: #1d2028;
+    --panel-shadow: 0 8px 28px rgba(0,0,0,0.45);
+  }
+
+  /* paper — LIGHT print-friendly: cream bg, pink ECG graph-paper grid,
+     dark high-contrast traces, serif headings. */
+  :root[data-theme="paper"] {
+    --bg: #f5efe6;
+    --panel: #fffdf8;
+    --panel-2: #fffdf8;
+    --line: #e2d8c6;
+    --text: #2b2620;
+    --muted: #8a7f6e;
+    --ok: #1f8a4c;
+    --warn: #c47a16;
+    --bad: #c0392b;
+    --ecg: #b3123a;
+    --ppg: #0d4f8b;
+    --temp: #9a5b00;
+
+    --radius: 8px;
+    --panel-radius: 8px;
+    --canvas-radius: 4px;
+    --heading-font: Georgia, "Times New Roman", "Noto Serif KR", serif;
+    --num-font: ui-monospace, "SF Mono", Consolas, monospace;
+    --value-size: 22px;
+    --value-glow: none;
+    --grid-rgba: rgba(214,69,108,0.28);
+    --canvas-bg: #fffdf8;
+    --panel-shadow: 0 1px 0 rgba(0,0,0,0.04);
+  }
+
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans KR", system-ui, sans-serif;
-    overscroll-behavior: none; }
+    font-family: var(--heading-font);
+    overscroll-behavior: none;
+    transition: background 0.3s, color 0.3s; }
   .wrap { max-width: 720px; margin: 0 auto; padding: 12px; }
 
   /* status bar */
   .status {
     background: var(--panel);
     border: 1px solid var(--line);
-    border-radius: 14px;
+    border-radius: var(--radius);
+    box-shadow: var(--panel-shadow);
     padding: 12px 14px;
     display: flex;
     align-items: center;
@@ -43,7 +122,7 @@
   .status-text { flex: 1; min-width: 0; }
   .status-title { font-weight: 600; font-size: 15px; }
   .status-sub { color: var(--muted); font-size: 12px; margin-top: 2px;
-                font-variant-numeric: tabular-nums; }
+                font-family: var(--num-font); font-variant-numeric: tabular-nums; }
   .bars { display: flex; gap: 2px; align-items: end; }
   .bars span { width: 4px; background: var(--muted); border-radius: 1px; }
   .bars span:nth-child(1) { height: 5px; }
@@ -74,7 +153,8 @@
   .panel {
     background: var(--panel);
     border: 1px solid var(--line);
-    border-radius: 14px;
+    border-radius: var(--panel-radius);
+    box-shadow: var(--panel-shadow);
     margin-bottom: 12px;
     overflow: hidden;
   }
@@ -82,18 +162,21 @@
     display: flex; justify-content: space-between; align-items: baseline;
     padding: 12px 14px 6px;
   }
-  .panel-title { font-weight: 600; font-size: 14px; letter-spacing: 0.4px; }
+  .panel-title { font-family: var(--heading-font); font-weight: 600;
+                 font-size: 14px; letter-spacing: 0.4px; }
   .panel-title .tag { color: var(--muted); font-weight: 400; margin-left: 6px;
                       font-size: 11px; }
-  .panel-value { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .panel-value { font-family: var(--num-font); font-size: var(--value-size);
+                 font-weight: 700; font-variant-numeric: tabular-nums;
+                 text-shadow: var(--value-glow); transition: font-size 0.2s; }
   .panel-value .unit { color: var(--muted); font-size: 12px; font-weight: 500;
-                       margin-left: 3px; }
+                       margin-left: 3px; text-shadow: none; }
   .panel-value.ecg { color: var(--ecg); }
   .panel-value.ppg { color: var(--ppg); }
   .panel-value.temp { color: var(--temp); }
   .canvas-wrap { padding: 0 8px 10px; }
-  canvas { width: 100%; display: block; border-radius: 8px;
-           background: var(--panel-2); }
+  canvas { width: 100%; display: block; border-radius: var(--canvas-radius);
+           background: var(--canvas-bg); }
   .ecg canvas, .ppg canvas { height: 130px; }
   .temp canvas { height: 90px; }
 
@@ -101,11 +184,37 @@
   .controls {
     background: var(--panel);
     border: 1px solid var(--line);
-    border-radius: 14px;
+    border-radius: var(--radius);
+    box-shadow: var(--panel-shadow);
     padding: 12px 14px;
     display: flex; gap: 10px; align-items: center; justify-content: space-between;
   }
   .controls small { color: var(--muted); font-size: 11px; }
+
+  /* header + theme selector */
+  .appbar {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; margin-bottom: 12px;
+  }
+  .appbar h1 {
+    font-family: var(--heading-font);
+    font-size: 17px; font-weight: 700; margin: 0; letter-spacing: 0.2px;
+  }
+  .theme-select {
+    display: flex; align-items: center; gap: 6px;
+    color: var(--muted); font-size: 12px;
+  }
+  .theme-select select {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 7px 10px;
+    font-size: 13px;
+    font-family: var(--heading-font);
+    cursor: pointer;
+  }
+  .theme-select select:focus { outline: 2px solid var(--ppg); outline-offset: 1px; }
   button {
     background: var(--bad);
     color: white;
@@ -125,6 +234,18 @@
 </head>
 <body>
 <div class="wrap">
+
+  <div class="appbar">
+    <h1>Wearable Watch</h1>
+    <label class="theme-select">
+      Theme
+      <select id="themeSelect" aria-label="Color theme">
+        <option value="clinical">Clinical Monitor</option>
+        <option value="watch">Watch</option>
+        <option value="paper">ECG Paper</option>
+      </select>
+    </label>
+  </div>
 
   <div class="status" id="statusBar">
     <span class="dot" id="dot"></span>
@@ -171,11 +292,65 @@
 </div>
 
 <script>
+/* ============================================================
+   CONFIG — tunable display knobs.
+   Precedence: URL query string > localStorage > defaults below.
+   Example: ?theme=paper&window=8  (window= sets BOTH ecg & ppg)
+   Individual overrides: ?ecg=8&ppg=6&temp=120
+   ============================================================ */
+const CONFIG = {
+  defaultTheme: 'clinical',  // initial theme when nothing stored/queried: 'clinical' | 'watch' | 'paper'
+  ecgWindowSec: 5,           // seconds of ECG history shown (240 Hz buffer)
+  ppgWindowSec: 5,           // seconds of PPG history shown (100 Hz buffer)
+  tempWindowSec: 60,         // seconds of temperature history shown (1 Hz buffer)
+};
+
+const VALID_THEMES = ['clinical', 'watch', 'paper'];
+
+// --- read overrides from URL query string ---
+const Q = new URLSearchParams(location.search);
+function qNum(key) {
+  const v = Q.get(key);
+  if (v == null) return null;
+  const n = parseFloat(v);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+if (Q.has('window')) {                       // shorthand: applies to ecg + ppg
+  const w = qNum('window');
+  if (w != null) { CONFIG.ecgWindowSec = w; CONFIG.ppgWindowSec = w; }
+}
+if (qNum('ecg')  != null) CONFIG.ecgWindowSec  = qNum('ecg');
+if (qNum('ppg')  != null) CONFIG.ppgWindowSec  = qNum('ppg');
+if (qNum('temp') != null) CONFIG.tempWindowSec = qNum('temp');
+
+// --- theme: URL > localStorage > CONFIG default ---
+function resolveInitialTheme() {
+  const qt = Q.get('theme');
+  if (qt && VALID_THEMES.includes(qt)) return qt;
+  let stored = null;
+  try { stored = localStorage.getItem('ww_theme'); } catch (e) {}
+  if (stored && VALID_THEMES.includes(stored)) return stored;
+  return VALID_THEMES.includes(CONFIG.defaultTheme) ? CONFIG.defaultTheme : 'clinical';
+}
+
+/* JS theme map mirroring the CSS trace + canvas/grid colors so the Canvas
+   plots recolor when the theme switches. Kept in sync with the :root sets. */
+const THEME_TRACES = {
+  clinical: { ecg: '#ff5b7c', ppg: '#5cd0ff', temp: '#ffce5b',
+              canvasBg: '#19212c', grid: 'rgba(255,255,255,0.05)' },
+  watch:    { ecg: '#ff7a98', ppg: '#62e0ff', temp: '#ffd166',
+              canvasBg: '#1d2028', grid: 'rgba(255,255,255,0.025)' },
+  paper:    { ecg: '#b3123a', ppg: '#0d4f8b', temp: '#9a5b00',
+              canvasBg: '#fffdf8', grid: 'rgba(214,69,108,0.28)' },
+};
+
+let currentTheme = resolveInitialTheme();
+
 class Plot {
-  constructor(canvas, { color, windowSec, sr, yMin, yMax, autoscale }) {
+  constructor(canvas, { traceKey, windowSec, sr, yMin, yMax, autoscale }) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
-    this.color = color;
+    this.traceKey = traceKey;  // 'ecg' | 'ppg' | 'temp' — color resolved from THEME_TRACES
     this.bufSize = Math.max(2, Math.ceil(windowSec * sr));
     this.buf = new Float32Array(this.bufSize);
     this.head = 0;
@@ -218,11 +393,12 @@ class Plot {
   }
   draw() {
     const ctx = this.ctx;
-    ctx.fillStyle = '#19212c';
+    const theme = THEME_TRACES[currentTheme] || THEME_TRACES.clinical;
+    ctx.fillStyle = theme.canvasBg;
     ctx.fillRect(0, 0, this.w, this.h);
 
     // gridlines
-    ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+    ctx.strokeStyle = theme.grid;
     ctx.lineWidth = 1;
     for (let i = 1; i < 4; i++) {
       const y = (this.h / 4) * i;
@@ -236,7 +412,7 @@ class Plot {
     if (this.count < 2) return;
     const [yMin, yMax] = this._range();
     const yRange = (yMax - yMin) || 1;
-    ctx.strokeStyle = this.color;
+    ctx.strokeStyle = theme[this.traceKey] || theme.ecg;
     ctx.lineWidth = 1.7;
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
@@ -254,11 +430,11 @@ class Plot {
 }
 
 const ecgPlot  = new Plot(document.getElementById('ecgCanvas'),
-                          { color: '#ff5b7c', windowSec: 5, sr: 240, yMin: -0.4, yMax: 1.4 });
+                          { traceKey: 'ecg', windowSec: CONFIG.ecgWindowSec, sr: 240, yMin: -0.4, yMax: 1.4 });
 const ppgPlot  = new Plot(document.getElementById('ppgCanvas'),
-                          { color: '#5cd0ff', windowSec: 5, sr: 100, yMin: -0.2, yMax: 1.2 });
+                          { traceKey: 'ppg', windowSec: CONFIG.ppgWindowSec, sr: 100, yMin: -0.2, yMax: 1.2 });
 const tempPlot = new Plot(document.getElementById('tempCanvas'),
-                          { color: '#ffce5b', windowSec: 60, sr: 1, yMin: 36.0, yMax: 37.2,
+                          { traceKey: 'temp', windowSec: CONFIG.tempWindowSec, sr: 1, yMin: 36.0, yMax: 37.2,
                             autoscale: true });
 
 const dot = document.getElementById('dot');
@@ -271,6 +447,27 @@ const tempVal     = document.getElementById('tempVal');
 const batteryPct  = document.getElementById('batteryPct');
 const batteryFill = document.getElementById('batteryFill');
 const disconnectBtn = document.getElementById('disconnectBtn');
+const themeSelect = document.getElementById('themeSelect');
+
+// --- theme application: sets data-theme, persists, recolors canvases via currentTheme ---
+function applyTheme(name) {
+  if (!VALID_THEMES.includes(name)) name = 'clinical';
+  currentTheme = name;
+  document.documentElement.setAttribute('data-theme', name);
+  try { localStorage.setItem('ww_theme', name); } catch (e) {}
+  if (themeSelect.value !== name) themeSelect.value = name;
+  // Canvas plots read THEME_TRACES[currentTheme] every frame, so they recolor automatically.
+}
+themeSelect.addEventListener('change', () => applyTheme(themeSelect.value));
+applyTheme(currentTheme);
+
+// Reflect actual CONFIG window sizes in the panel header tags.
+(function labelWindows() {
+  const tags = document.querySelectorAll('.panel-title .tag');
+  if (tags[0]) tags[0].textContent = `240 Hz · ${CONFIG.ecgWindowSec} s window`;
+  if (tags[1]) tags[1].textContent = `100 Hz · ${CONFIG.ppgWindowSec} s window`;
+  if (tags[2]) tags[2].textContent = `1 Hz · ${CONFIG.tempWindowSec} s window`;
+})();
 
 function applyStatus(s) {
   if (s.connected) {

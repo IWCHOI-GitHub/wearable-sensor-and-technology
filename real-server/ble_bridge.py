@@ -39,7 +39,7 @@ async def stream_frames(on_frame, device_name=DEVICE_NAME, scan_timeout=15.0):
         )
 
     assembler = sb.LineAssembler()
-    processor = sb.StreamProcessor()
+    processor = sb.make_stream_processor()
     queue: asyncio.Queue = asyncio.Queue()
 
     def on_notify(_characteristic, data: bytearray) -> None:

@@ -7,6 +7,7 @@ these functions.
 import itertools
 import json
 import math
+import os
 import time
 from collections import deque
 
@@ -100,6 +101,24 @@ def disconnected_frame():
     return _status_frame(connected=False)
 
 
+def _env_truthy(name, default=False):
+    v = os.environ.get(name)
+    if v is None:
+        return default
+    return v.strip().lower() not in ("0", "off", "false", "no", "")
+
+
+def make_stream_processor():
+    """Build a StreamProcessor configured from env vars (the runtime 'hooks'):
+    ECG_FILTER (default off) toggles ECG bandpass+notch cleanup;
+    ECG_NOTCH_HZ (default 60, Korea mains) sets the notch frequency."""
+    try:
+        notch = float(os.environ.get("ECG_NOTCH_HZ", "60"))
+    except ValueError:
+        notch = 60.0
+    return StreamProcessor(ecg_filter=_env_truthy("ECG_FILTER", False), notch_hz=notch)
+
+
 def frames_from_lines(lines, processor=None):
     """Run a stream of raw serial lines through parse -> StreamProcessor.
 
@@ -108,7 +127,7 @@ def frames_from_lines(lines, processor=None):
     iterator is built separately). A StreamProcessor instance can be injected to
     preserve buffer state across calls.
     """
-    proc = processor if processor is not None else StreamProcessor()
+    proc = processor if processor is not None else make_stream_processor()
     for line in lines:
         event = parse_esp32_line(line)
         if event is None:
@@ -238,12 +257,16 @@ class StreamProcessor:
     there's enough signal — a status frame with the derived vitals.
     """
 
-    def __init__(self, ppg_sr=100, ecg_sr=240, buffer_seconds=5):
+    def __init__(self, ppg_sr=100, ecg_sr=240, buffer_seconds=5,
+                 ecg_filter=False, notch_hz=60.0):
         self.ppg_sr = ppg_sr
         self.ecg_sr = ecg_sr
         self.ppg_ir = deque(maxlen=ppg_sr * buffer_seconds)
         self.ppg_red = deque(maxlen=ppg_sr * buffer_seconds)
         self.ecg = deque(maxlen=ecg_sr * buffer_seconds)
+        # Optional ECG cleanup (off by default so the clean synthetic sim and the
+        # unit tests are unchanged; enabled at runtime via the ECG_FILTER env).
+        self._ecg_filter = sp.EcgFilter(ecg_sr, notch_hz) if ecg_filter else None
 
     def handle(self, event):
         """Return a list of frames (0, 1 or 2) for one parsed event."""
@@ -269,8 +292,11 @@ class StreamProcessor:
             if event.get("leadsOff"):
                 self.ecg.clear()
                 return [{"type": "wave", "ecg": event["raw"]}]
-            self.ecg.extend(event["raw"])
-            frames = [{"type": "wave", "ecg": event["raw"]}]
+            raw = event["raw"]
+            if self._ecg_filter is not None:
+                raw = self._ecg_filter.process_batch(raw)  # clean before display + HR
+            self.ecg.extend(raw)
+            frames = [{"type": "wave", "ecg": raw}]
             hr = sp.estimate_hr_bpm(list(self.ecg), self.ecg_sr)
             if hr is not None:
                 frames.append(_status_frame(hr=hr))
